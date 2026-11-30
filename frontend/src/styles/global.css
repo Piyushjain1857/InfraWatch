@@ -1,0 +1,273 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure {
+  margin: 0;
+}
+
+h1, h2, h3, h4 {
+  color: var(--color-text);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+h1 { font-size: clamp(1.75rem, 2.5vw, 2.375rem); }
+h2 { font-size: clamp(1.375rem, 1.9vw, 1.75rem); }
+h3 { font-size: 1.125rem; }
+h4 { font-size: 1rem; }
+
+a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link {
+  position: absolute;
+  inset-block-start: -48px;
+  inset-inline-start: 16px;
+  z-index: 1000;
+  background: var(--color-primary);
+  color: #ffffff;
+  padding: 0.625rem 1rem;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  inset-block-start: 16px;
+}
+
+.iw-container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+
+.iw-mono {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  letter-spacing: 0.01em;
+}
+
+.iw-muted {
+  color: var(--color-text-secondary);
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.52);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Form controls & post-interaction validation */
+.iw-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+}
+
+.iw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.iw-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+.iw-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.iw-required-mark {
+  color: var(--status-critical-border);
+}
+
+.iw-hint {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
+
+.iw-input,
+.iw-select,
+.iw-textarea {
+  width: 100%;
+  min-height: 44px;
+  font-size: max(1rem, 0.9375rem);
+  padding: 0.5625rem 0.75rem;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.iw-textarea {
+  min-height: 108px;
+  resize: vertical;
+}
+
+.iw-input:focus,
+.iw-select:focus,
+.iw-textarea:focus {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.iw-input:is(:user-invalid, .user-invalid-fallback),
+.iw-select:is(:user-invalid, .user-invalid-fallback),
+.iw-textarea:is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--status-critical-border);
+  background-color: #fffafa;
+}
+
+.iw-error-text {
+  font-size: 0.8125rem;
+  color: var(--status-critical-fg);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.iw-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.iw-password-wrap .iw-input {
+  padding-inline-end: 2.75rem;
+}
+
+.iw-password-toggle {
+  position: absolute;
+  inset-inline-end: 0.375rem;
+  background: transparent;
+  border: 0;
+  min-width: 36px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.iw-password-toggle:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-muted);
+}
+
+/* Popover Toast Stack */
+.iw-toast-region {
+  position: fixed;
+  inset-block-end: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  max-width: min(400px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.iw-toast[popover] {
+  position: static;
+  margin: 0;
+  inset: auto;
+  pointer-events: auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  border-inline-start: 4px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.875rem 1rem;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.iw-toast--success { border-inline-start-color: var(--status-resolved-border); }
+.iw-toast--error { border-inline-start-color: var(--status-critical-border); }
+.iw-toast--warning { border-inline-start-color: var(--status-pending-border); }
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,52 @@
+:root {
+  /* Core Civic Palette */
+  --color-primary: #1e3a5f;
+  --color-primary-hover: #162c49;
+  --color-primary-soft: #eff6ff;
+  --color-accent: #0d9488;
+  --color-accent-hover: #0f766e;
+  --color-accent-soft: #f0fdfa;
+
+  --color-bg: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-text: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+
+  /* Semantic Status Colors */
+  --status-pending-bg: #fef3c7;
+  --status-pending-fg: #92400e;
+  --status-pending-border: #f59e0b;
+
+  --status-progress-bg: #dbeafe;
+  --status-progress-fg: #1e40af;
+  --status-progress-border: #3b82f6;
+
+  --status-resolved-bg: #dcfce7;
+  --status-resolved-fg: #166534;
+  --status-resolved-border: #16a34a;
+
+  --status-critical-bg: #fee2e2;
+  --status-critical-fg: #991b1b;
+  --status-critical-border: #dc2626;
+
+  /* Typography & Layout */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.1);
+
+  --focus-ring: 0 0 0 3px rgba(13, 148, 136, 0.25);
+  --sidebar-width: 260px;
+  --topbar-height: 64px;
+  --container-max: 1240px;
+}

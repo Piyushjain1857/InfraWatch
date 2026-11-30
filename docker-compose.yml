@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: infrawatch-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: infrawatch
+      POSTGRES_PASSWORD: infrawatch_dev_password
+      POSTGRES_DB: infrawatch
+    ports:
+      - "5432:5432"
+    volumes:
+      - infrawatch_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infrawatch -d infrawatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  infrawatch_pgdata:

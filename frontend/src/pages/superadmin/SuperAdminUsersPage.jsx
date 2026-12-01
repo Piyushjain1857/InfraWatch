@@ -8,6 +8,15 @@ import { ConfirmDialog, ModalDialog } from '../../components/ModalDialog.jsx';
 import { ErrorBanner } from '../../components/FeedbackStates.jsx';
 import { formatDate } from '../../components/StatusBadge.jsx';
 
+const ROLE_OPTIONS = [
+  { value: 'CITIZEN', label: 'Citizen' },
+  { value: 'FIELD_WORKER', label: 'Field Worker' },
+  { value: 'DEPARTMENT_MANAGER', label: 'Department Manager' },
+  { value: 'ADMIN', label: 'Admin' },
+  { value: 'SUPER_ADMIN', label: 'Super Admin' },
+  { value: 'AUDITOR', label: 'Auditor' },
+];
+
 export function SuperAdminUsersPage() {
   const { addToast } = useToast();
   const [users, setUsers] = useState([]);
@@ -29,6 +38,9 @@ export function SuperAdminUsersPage() {
     password: '',
     role: 'ADMIN',
     departmentId: '',
+    badgeNumber: '',
+    specialization: '',
+    vehicleCode: '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -73,13 +85,30 @@ export function SuperAdminUsersPage() {
         ...createForm,
         phone: createForm.phone.trim() || undefined,
         departmentId: createForm.departmentId || null,
+        ...(createForm.role === 'FIELD_WORKER'
+          ? {
+              badgeNumber: createForm.badgeNumber.trim() || undefined,
+              specialization: createForm.specialization.trim() || undefined,
+              vehicleCode: createForm.vehicleCode.trim() || undefined,
+            }
+          : {}),
       });
-      addToast('Administrator account created.', { variant: 'success' });
+      addToast('Staff account created.', { variant: 'success' });
       setCreateOpen(false);
-      setCreateForm({ fullName: '', email: '', phone: '', password: '', role: 'ADMIN', departmentId: '' });
+      setCreateForm({
+        fullName: '',
+        email: '',
+        phone: '',
+        password: '',
+        role: 'ADMIN',
+        departmentId: '',
+        badgeNumber: '',
+        specialization: '',
+        vehicleCode: '',
+      });
       await loadUsers();
     } catch (err) {
-      addToast(getApiErrorMessage(err, 'Failed to create administrator.'), { variant: 'error' });
+      addToast(getApiErrorMessage(err, 'Failed to create account.'), { variant: 'error' });
     } finally {
       setSaving(false);
     }
@@ -140,8 +169,18 @@ export function SuperAdminUsersPage() {
       key: 'role',
       header: 'Role',
       render: (row) => (
-        <span className={`iw-badge ${row.role === 'SUPER_ADMIN' ? 'iw-badge--critical' : row.role === 'ADMIN' ? 'iw-badge--in-progress' : 'iw-badge--medium'}`}>
-          {row.role.replace('_', ' ')}
+        <span
+          className={`iw-badge ${
+            row.role === 'SUPER_ADMIN'
+              ? 'iw-badge--critical'
+              : row.role === 'ADMIN' || row.role === 'DEPARTMENT_MANAGER'
+                ? 'iw-badge--in-progress'
+                : row.role === 'FIELD_WORKER'
+                  ? 'iw-badge--high'
+                  : 'iw-badge--medium'
+          }`}
+        >
+          {row.role.replace(/_/g, ' ')}
         </span>
       ),
     },
@@ -200,12 +239,14 @@ export function SuperAdminUsersPage() {
     <div>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
         <div>
-          <h1>User & Administrator Management</h1>
-          <p className="iw-muted">Create municipal administrators, assign departments, and control account activation.</p>
+          <h1>User, Staff &amp; RBAC Directory</h1>
+          <p className="iw-muted">
+            Provision administrators, department managers, field workers, and auditors with department scoping.
+          </p>
         </div>
         <button type="button" className="iw-btn iw-btn--primary" onClick={() => setCreateOpen(true)}>
           <UserPlus size={17} aria-hidden="true" />
-          <span>Create Administrator</span>
+          <span>Create Staff Account</span>
         </button>
       </div>
 
@@ -237,9 +278,9 @@ export function SuperAdminUsersPage() {
               }}
             >
               <option value="">All Roles</option>
-              <option value="CITIZEN">Citizen</option>
-              <option value="ADMIN">Admin</option>
-              <option value="SUPER_ADMIN">Super Admin</option>
+              {ROLE_OPTIONS.map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
             </select>
           </div>
         </div>
@@ -260,11 +301,11 @@ export function SuperAdminUsersPage() {
         onPageChange={setPage}
       />
 
-      {/* Create Admin Modal */}
+      {/* Create Staff / User Modal */}
       <ModalDialog
         open={createOpen}
         onClose={() => !saving && setCreateOpen(false)}
-        title="Create Administrator Account"
+        title="Create Staff or User Account"
         footer={
           <>
             <button type="button" className="iw-btn iw-btn--secondary" onClick={() => setCreateOpen(false)} disabled={saving}>
@@ -322,8 +363,9 @@ export function SuperAdminUsersPage() {
                 value={createForm.role}
                 onChange={(e) => setCreateForm((f) => ({ ...f, role: e.target.value }))}
               >
-                <option value="ADMIN">Admin</option>
-                <option value="SUPER_ADMIN">Super Admin</option>
+                {ROLE_OPTIONS.map((r) => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
               </select>
             </div>
             <div className="iw-field">
@@ -341,6 +383,43 @@ export function SuperAdminUsersPage() {
               </select>
             </div>
           </div>
+          {createForm.role === 'FIELD_WORKER' && (
+            <div className="iw-field-grid">
+              <div className="iw-field">
+                <label htmlFor="ca-badge" className="iw-label">Badge Number</label>
+                <input
+                  id="ca-badge"
+                  type="text"
+                  className="iw-input"
+                  placeholder="FW-204"
+                  value={createForm.badgeNumber}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, badgeNumber: e.target.value }))}
+                />
+              </div>
+              <div className="iw-field">
+                <label htmlFor="ca-spec" className="iw-label">Specialization</label>
+                <input
+                  id="ca-spec"
+                  type="text"
+                  className="iw-input"
+                  placeholder="Road & Asphalt Repair"
+                  value={createForm.specialization}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, specialization: e.target.value }))}
+                />
+              </div>
+              <div className="iw-field">
+                <label htmlFor="ca-vehicle" className="iw-label">Vehicle Code</label>
+                <input
+                  id="ca-vehicle"
+                  type="text"
+                  className="iw-input"
+                  placeholder="VAN-11"
+                  value={createForm.vehicleCode}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, vehicleCode: e.target.value }))}
+                />
+              </div>
+            </div>
+          )}
         </form>
       </ModalDialog>
 
@@ -369,9 +448,9 @@ export function SuperAdminUsersPage() {
               value={editForm.role}
               onChange={(e) => setEditForm((f) => ({ ...f, role: e.target.value }))}
             >
-              <option value="CITIZEN">Citizen</option>
-              <option value="ADMIN">Admin</option>
-              <option value="SUPER_ADMIN">Super Admin</option>
+              {ROLE_OPTIONS.map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
             </select>
           </div>
           <div className="iw-field">

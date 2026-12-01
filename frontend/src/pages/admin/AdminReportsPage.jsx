@@ -1,175 +1,196 @@
 import { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet } from 'lucide-react';
+import { Download, FileText, Printer, RefreshCw } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { ErrorBanner, LoadingSkeleton } from '../../components/FeedbackStates.jsx';
+
+const REPORT_TYPES = [
+  { value: 'daily', label: 'Daily Infrastructure Report' },
+  { value: 'weekly', label: 'Weekly Operational Report' },
+  { value: 'monthly', label: 'Monthly City Performance Report' },
+  { value: 'department', label: 'Department Performance Report' },
+  { value: 'sla', label: 'SLA Compliance Report' },
+  { value: 'critical', label: 'Critical Incident Report' },
+  { value: 'asset', label: 'Asset Maintenance Report' },
+  { value: 'geographic', label: 'Geographic Issue Summary' },
+];
 
 export function AdminReportsPage() {
   const { addToast } = useToast();
-  const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
-  const [exporting, setExporting] = useState(false);
-  const [filters, setFilters] = useState({
-    status: '',
-    priority: '',
-    categoryId: '',
-    departmentId: '',
-    city: '',
-    dateFrom: '',
-    dateTo: '',
-  });
+  const [reportType, setReportType] = useState('weekly');
+  const [departmentId, setDepartmentId] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([api.get('/categories'), api.get('/departments')])
-      .then(([cRes, dRes]) => {
-        setCategories(cRes.data?.data?.categories || []);
-        setDepartments(dRes.data?.data?.departments || []);
-      })
-      .catch(() => {});
+    api.get('/departments').then((res) => setDepartments(res.data?.data?.departments || [])).catch(() => {});
   }, []);
 
-  const handleDownload = async (e) => {
-    e.preventDefault();
-    setExporting(true);
+  const buildParams = () => ({
+    reportType,
+    ...(departmentId ? { departmentId } : {}),
+    ...(dateFrom ? { dateFrom } : {}),
+    ...(dateTo ? { dateTo } : {}),
+  });
+
+  const handleGenerate = async () => {
+    setLoading(true);
+    setError('');
     try {
-      const params = {};
-      Object.entries(filters).forEach(([k, v]) => {
-        if (v) params[k] = v;
+      const res = await api.get('/reports/preview', { params: buildParams() });
+      setReport(res.data?.data?.report || null);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to generate report preview.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    api
+      .get('/reports/preview', { params: { reportType } })
+      .then((res) => {
+        if (active) setReport(res.data?.data?.report || null);
+      })
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err, 'Unable to generate report preview.'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-      const res = await api.get('/admin/reports/export', {
-        params,
+    return () => {
+      active = false;
+    };
+  }, [reportType]);
+
+  const handleDownload = async (format) => {
+    try {
+      const res = await api.get(`/reports/${format}`, {
+        params: buildParams(),
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `infrawatch-complaints-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `infrawatch-${reportType}-${new Date().toISOString().slice(0, 10)}.${format}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      addToast('CSV report exported successfully.', { variant: 'success' });
     } catch (err) {
-      addToast(getApiErrorMessage(err, 'Failed to download CSV report.'), { variant: 'error' });
-    } finally {
-      setExporting(false);
+      addToast(getApiErrorMessage(err, `Failed to export ${format.toUpperCase()} report.`), { variant: 'error' });
     }
   };
 
   return (
-    <div style={{ maxWidth: '820px', marginInline: 'auto' }}>
-      <div style={{ marginBottom: '1.25rem' }}>
-        <h1>Complaint Reports & CSV Export</h1>
-        <p className="iw-muted">
-          Generate audit-ready CSV exports filtered by status, priority, department, category, city, or date range.
-        </p>
+    <div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }} className="iw-no-print">
+        <div>
+          <h1>Operational & Compliance Reporting</h1>
+          <p className="iw-muted">Generate scoped operational reports with CSV, PDF, print layouts, and Gemini executive summaries.</p>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="button" className="iw-btn iw-btn--secondary iw-btn--sm" onClick={() => handleDownload('csv')}>
+            <Download size={15} aria-hidden="true" />
+            <span>Export CSV</span>
+          </button>
+          <button type="button" className="iw-btn iw-btn--primary iw-btn--sm" onClick={() => handleDownload('pdf')}>
+            <FileText size={15} aria-hidden="true" />
+            <span>Export PDF</span>
+          </button>
+          <button type="button" className="iw-btn iw-btn--secondary iw-btn--sm" onClick={() => window.print()}>
+            <Printer size={15} aria-hidden="true" />
+            <span>Print</span>
+          </button>
+        </div>
       </div>
 
-      <section className="iw-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '1rem' }}>
-          <FileSpreadsheet size={20} color="var(--color-primary)" aria-hidden="true" />
-          <h2 style={{ fontSize: '1.125rem' }}>Export Configuration</h2>
+      <div className="iw-filter-bar iw-no-print">
+        <div className="iw-field">
+          <label htmlFor="rep-type" className="iw-label">Report Type</label>
+          <select id="rep-type" className="iw-select" value={reportType} onChange={(e) => setReportType(e.target.value)}>
+            {REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+          </select>
         </div>
+        <div className="iw-field">
+          <label htmlFor="rep-dept" className="iw-label">Department</label>
+          <select id="rep-dept" className="iw-select" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+            <option value="">All Authorized Departments</option>
+            {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </div>
+        <div className="iw-field">
+          <label htmlFor="rep-from" className="iw-label">From Date</label>
+          <input id="rep-from" type="date" className="iw-input" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+        </div>
+        <div className="iw-field">
+          <label htmlFor="rep-to" className="iw-label">To Date</label>
+          <input id="rep-to" type="date" className="iw-input" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        </div>
+        <button type="button" className="iw-btn iw-btn--primary" onClick={handleGenerate} disabled={loading}>
+          <RefreshCw size={15} aria-hidden="true" />
+          <span>{loading ? 'Generating...' : 'Generate'}</span>
+        </button>
+      </div>
 
-        <form className="iw-form" onSubmit={handleDownload}>
-          <div className="iw-field-grid">
-            <div className="iw-field">
-              <label htmlFor="rep-status" className="iw-label">Status</label>
-              <select
-                id="rep-status"
-                className="iw-select"
-                value={filters.status}
-                onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))}
-              >
-                <option value="">All Statuses</option>
-                <option value="PENDING">Pending</option>
-                <option value="IN_PROGRESS">In Progress</option>
-                <option value="RESOLVED">Resolved</option>
-              </select>
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-pri" className="iw-label">Priority</label>
-              <select
-                id="rep-pri"
-                className="iw-select"
-                value={filters.priority}
-                onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value }))}
-              >
-                <option value="">All Priorities</option>
-                <option value="LOW">Low</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="HIGH">High</option>
-                <option value="CRITICAL">Critical</option>
-              </select>
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-cat" className="iw-label">Category</label>
-              <select
-                id="rep-cat"
-                className="iw-select"
-                value={filters.categoryId}
-                onChange={(e) => setFilters((f) => ({ ...f, categoryId: e.target.value }))}
-              >
-                <option value="">All Categories</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-dept" className="iw-label">Department</label>
-              <select
-                id="rep-dept"
-                className="iw-select"
-                value={filters.departmentId}
-                onChange={(e) => setFilters((f) => ({ ...f, departmentId: e.target.value }))}
-              >
-                <option value="">All Departments</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-city" className="iw-label">City</label>
-              <input
-                id="rep-city"
-                type="text"
-                className="iw-input"
-                placeholder="Any city"
-                value={filters.city}
-                onChange={(e) => setFilters((f) => ({ ...f, city: e.target.value }))}
-              />
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-from" className="iw-label">Date From</label>
-              <input
-                id="rep-from"
-                type="date"
-                className="iw-input"
-                value={filters.dateFrom}
-                onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
-              />
-            </div>
-            <div className="iw-field">
-              <label htmlFor="rep-to" className="iw-label">Date To</label>
-              <input
-                id="rep-to"
-                type="date"
-                className="iw-input"
-                value={filters.dateTo}
-                onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
-              />
-            </div>
-          </div>
+      {error && <ErrorBanner message={error} onRetry={handleGenerate} />}
+      {loading && <LoadingSkeleton rows={4} height={64} />}
 
-          <div>
-            <button type="submit" className="iw-btn iw-btn--primary" disabled={exporting}>
-              <Download size={17} aria-hidden="true" />
-              <span>{exporting ? 'Generating CSV...' : 'Download CSV Report'}</span>
-            </button>
+      {!loading && report && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section className="iw-card">
+            <h2 style={{ fontSize: '1.15rem', marginBottom: '0.25rem' }}>{report.title}</h2>
+            <div className="iw-muted" style={{ fontSize: '0.8rem', marginBottom: '0.875rem' }}>
+              Generated: {report.generatedAt} &bull; Coverage: {report.coverage?.from?.slice(0, 10)} to {report.coverage?.to?.slice(0, 10)}
+            </div>
+
+            {report.executiveSummary && (
+              <div className="iw-alert iw-alert--info" style={{ marginBottom: '1rem', flexDirection: 'column', gap: '0.25rem' }}>
+                <strong style={{ fontSize: '0.82rem' }}>Executive Summary</strong>
+                <p style={{ fontSize: '0.875rem' }}>{report.executiveSummary}</p>
+              </div>
+            )}
+
+            <div className="iw-kpi-grid" style={{ marginBottom: 0 }}>
+              {Object.entries(report.summary || {}).map(([k, v]) => (
+                <div key={k} className="iw-kpi-card">
+                  <div>
+                    <div className="iw-kpi-label">{k.replace(/([A-Z])/g, ' $1')}</div>
+                    <div className="iw-kpi-value">{v}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <div className="iw-table-region">
+            <table className="iw-table">
+              <thead>
+                <tr>
+                  {report.rows?.[0] &&
+                    Object.keys(report.rows[0]).map((col) => <th key={col} scope="col">{col}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {(report.rows || []).slice(0, 50).map((row, idx) => (
+                  <tr key={idx}>
+                    {Object.values(row).map((val, j) => (
+                      <td key={j}>{String(val)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </form>
-      </section>
+        </div>
+      )}
     </div>
   );
 }

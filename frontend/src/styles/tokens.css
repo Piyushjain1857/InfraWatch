@@ -1,20 +1,60 @@
 :root {
-  /* Core Civic Palette */
-  --color-primary: #1e3a5f;
-  --color-primary-hover: #162c49;
-  --color-primary-soft: #eff6ff;
-  --color-accent: #0d9488;
-  --color-accent-hover: #0f766e;
-  --color-accent-soft: #f0fdfa;
+  /* Modern Web Guidance: support system preference + meta override */
+  color-scheme: light dark;
 
-  --color-bg: #f8fafc;
-  --color-surface: #ffffff;
-  --color-surface-muted: #f1f5f9;
-  --color-text: #0f172a;
-  --color-text-secondary: #475569;
-  --color-text-muted: #64748b;
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
+  --color-primary-light: #1e3a5f;
+  --color-primary-dark: #93c5fd;
+  --color-primary-hover-light: #162c49;
+  --color-primary-hover-dark: #bfdbfe;
+  --color-primary-soft-light: #eff6ff;
+  --color-primary-soft-dark: #172554;
+
+  --color-accent-light: #0d9488;
+  --color-accent-dark: #2dd4bf;
+  --color-accent-hover-light: #0f766e;
+  --color-accent-hover-dark: #5eead4;
+  --color-accent-soft-light: #f0fdfa;
+  --color-accent-soft-dark: #134e4a;
+
+  --color-bg-light: #f8fafc;
+  --color-bg-dark: #0b1120;
+  --color-surface-light: #ffffff;
+  --color-surface-dark: #111827;
+  --color-surface-muted-light: #f1f5f9;
+  --color-surface-muted-dark: #1e293b;
+  --color-text-light: #0f172a;
+  --color-text-dark: #f1f5f9;
+  --color-text-secondary-light: #475569;
+  --color-text-secondary-dark: #cbd5e1;
+  --color-text-muted-light: #64748b;
+  --color-text-muted-dark: #94a3b8;
+  --color-border-light: #e2e8f0;
+  --color-border-dark: #1f2937;
+  --color-border-strong-light: #cbd5e1;
+  --color-border-strong-dark: #334155;
+
+  /* Default Light Tokens */
+  --color-primary: var(--color-primary-light);
+  --color-primary-hover: var(--color-primary-hover-light);
+  --color-primary-soft: var(--color-primary-soft-light);
+  --color-accent: var(--color-accent-light);
+  --color-accent-hover: var(--color-accent-hover-light);
+  --color-accent-soft: var(--color-accent-soft-light);
+  --color-bg: var(--color-bg-light);
+  --color-surface: var(--color-surface-light);
+  --color-surface-muted: var(--color-surface-muted-light);
+  --color-text: var(--color-text-light);
+  --color-text-secondary: var(--color-text-secondary-light);
+  --color-text-muted: var(--color-text-muted-light);
+  --color-border: var(--color-border-light);
+  --color-border-strong: var(--color-border-strong-light);
+
+  --color-sidebar-bg: #152b47;
+  --color-sidebar-border: #0f2036;
+  --color-btn-primary-bg: #1e3a5f;
+  --color-btn-primary-fg: #ffffff;
+  --color-btn-accent-bg: #0d9488;
+  --color-btn-accent-fg: #ffffff;
 
   /* Semantic Status Colors */
   --status-pending-bg: #fef3c7;
@@ -43,10 +83,80 @@
 
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.1);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.14);
 
-  --focus-ring: 0 0 0 3px rgba(13, 148, 136, 0.25);
-  --sidebar-width: 260px;
-  --topbar-height: 64px;
-  --container-max: 1240px;
+  --focus-ring: 0 0 0 3px rgba(13, 148, 136, 0.28);
+  --sidebar-width: 264px;
+  --topbar-height: 62px;
+  --container-max: 1280px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --color-primary: var(--color-primary-dark);
+    --color-primary-hover: var(--color-primary-hover-dark);
+    --color-primary-soft: var(--color-primary-soft-dark);
+    --color-accent: var(--color-accent-dark);
+    --color-accent-hover: var(--color-accent-hover-dark);
+    --color-accent-soft: var(--color-accent-soft-dark);
+    --color-bg: var(--color-bg-dark);
+    --color-surface: var(--color-surface-dark);
+    --color-surface-muted: var(--color-surface-muted-dark);
+    --color-text: var(--color-text-dark);
+    --color-text-secondary: var(--color-text-secondary-dark);
+    --color-text-muted: var(--color-text-muted-dark);
+    --color-border: var(--color-border-dark);
+    --color-border-strong: var(--color-border-strong-dark);
+    --color-btn-primary-bg: #2563eb;
+    --color-btn-accent-bg: #0f766e;
+    --status-pending-bg: #451a03;
+    --status-pending-fg: #fcd34d;
+    --status-progress-bg: #172554;
+    --status-progress-fg: #93c5fd;
+    --status-resolved-bg: #052e16;
+    --status-resolved-fg: #86efac;
+    --status-critical-bg: #450a0a;
+    --status-critical-fg: #fca5a5;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --color-primary: var(--color-primary-dark);
+  --color-primary-hover: var(--color-primary-hover-dark);
+  --color-primary-soft: var(--color-primary-soft-dark);
+  --color-accent: var(--color-accent-dark);
+  --color-accent-hover: var(--color-accent-hover-dark);
+  --color-accent-soft: var(--color-accent-soft-dark);
+  --color-bg: var(--color-bg-dark);
+  --color-surface: var(--color-surface-dark);
+  --color-surface-muted: var(--color-surface-muted-dark);
+  --color-text: var(--color-text-dark);
+  --color-text-secondary: var(--color-text-secondary-dark);
+  --color-text-muted: var(--color-text-muted-dark);
+  --color-border: var(--color-border-dark);
+  --color-border-strong: var(--color-border-strong-dark);
+  --color-btn-primary-bg: #2563eb;
+  --color-btn-accent-bg: #0f766e;
+  --status-pending-bg: #451a03;
+  --status-pending-fg: #fcd34d;
+  --status-progress-bg: #172554;
+  --status-progress-fg: #93c5fd;
+  --status-resolved-bg: #052e16;
+  --status-resolved-fg: #86efac;
+  --status-critical-bg: #450a0a;
+  --status-critical-fg: #fca5a5;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --color-scrollbar-track: light-dark(#e2e8f0, #1e293b);
+    --color-scrollbar-thumb: light-dark(#94a3b8, #475569);
+    scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+    accent-color: light-dark(#0d9488, #2dd4bf);
+  }
 }

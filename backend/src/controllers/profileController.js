@@ -1,21 +1,31 @@
 import { prisma } from '../utils/prisma.js';
-import { notFound } from '../utils/errors.js';
 import { sendSuccess, sanitizeUser } from '../utils/response.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { getPermissionsForRole } from '../services/rbacService.js';
 
 export async function getProfile(req, res) {
-  return sendSuccess(res, 200, 'Profile retrieved', { user: sanitizeUser(req.user) });
+  return sendSuccess(res, 200, 'Profile retrieved', {
+    user: sanitizeUser(req.user, getPermissionsForRole(req.user.role)),
+  });
 }
 
 export async function updateProfile(req, res, next) {
   try {
-    const { fullName, phone } = req.body;
+    const { fullName, phone, preferredLocale } = req.body;
 
     const updated = await prisma.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id: req.user.id },
-        data: { fullName, phone },
-        include: { department: { select: { id: true, name: true, slug: true } } },
+        data: {
+          fullName,
+          phone,
+          ...(preferredLocale ? { preferredLocale } : {}),
+        },
+        include: {
+          department: { select: { id: true, name: true, slug: true, code: true } },
+          ward: { select: { id: true, name: true, code: true } },
+          fieldWorkerProfile: true,
+        },
       });
 
       await recordAuditLog(tx, {
@@ -23,14 +33,16 @@ export async function updateProfile(req, res, next) {
         action: 'PROFILE_UPDATED',
         entityType: 'User',
         entityId: req.user.id,
-        details: { fullName, hasPhone: Boolean(phone) },
+        details: { fullName, hasPhone: Boolean(phone), preferredLocale: user.preferredLocale },
         req,
       });
 
       return user;
     });
 
-    return sendSuccess(res, 200, 'Profile updated successfully', { user: sanitizeUser(updated) });
+    return sendSuccess(res, 200, 'Profile updated successfully', {
+      user: sanitizeUser(updated, getPermissionsForRole(updated.role)),
+    });
   } catch (err) {
     return next(err);
   }
@@ -41,6 +53,9 @@ export async function getActiveCategories(_req, res, next) {
     const categories = await prisma.complaintCategory.findMany({
       where: { isActive: true },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: {
+        defaultDepartment: { select: { id: true, name: true } },
+      },
     });
     return sendSuccess(res, 200, 'Categories retrieved', { categories });
   } catch (err) {

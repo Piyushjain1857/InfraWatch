@@ -5,14 +5,20 @@ import { DataTable } from '../../components/DataTable.jsx';
 import { ErrorBanner } from '../../components/FeedbackStates.jsx';
 import { formatDateTime } from '../../components/StatusBadge.jsx';
 
-export function SuperAdminAuditLogsPage() {
+export function SuperAdminAuditLogsPage({
+  endpoint = '/super-admin/audit-logs',
+  title = 'System Audit Logs',
+  subtitle = 'Immutable security and administrative event trail across InfraWatch.',
+}) {
   const [logs, setLogs] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const [action, setAction] = useState('');
+  const [search, setSearch] = useState('');
   const debouncedAction = useDebounce(action, 350);
+  const debouncedSearch = useDebounce(search, 350);
   const [entityType, setEntityType] = useState('');
   const [page, setPage] = useState(1);
 
@@ -20,11 +26,12 @@ export function SuperAdminAuditLogsPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/super-admin/audit-logs', {
+      const res = await api.get(endpoint, {
         params: {
           page,
           limit: 25,
           ...(debouncedAction ? { action: debouncedAction } : {}),
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
           ...(entityType ? { entityType } : {}),
         },
       });
@@ -35,7 +42,7 @@ export function SuperAdminAuditLogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedAction, entityType]);
+  }, [endpoint, page, debouncedAction, debouncedSearch, entityType]);
 
   useEffect(() => {
     loadLogs();
@@ -89,12 +96,26 @@ export function SuperAdminAuditLogsPage() {
   return (
     <div>
       <div style={{ marginBottom: '1.25rem' }}>
-        <h1>System Audit Logs</h1>
-        <p className="iw-muted">Immutable security and administrative event trail across InfraWatch.</p>
+        <h1>{title}</h1>
+        <p className="iw-muted">{subtitle}</p>
       </div>
 
       <search>
         <div className="iw-filter-bar">
+          <div className="iw-field">
+            <label htmlFor="audit-search" className="iw-label">Search Actor / Action / ID</label>
+            <input
+              id="audit-search"
+              type="search"
+              className="iw-input"
+              placeholder="Actor email, entity ID, action..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
           <div className="iw-field">
             <label htmlFor="audit-action" className="iw-label">Filter Action</label>
             <input
@@ -122,10 +143,17 @@ export function SuperAdminAuditLogsPage() {
             >
               <option value="">All Entities</option>
               <option value="User">User</option>
+              <option value="Session">Session</option>
               <option value="Complaint">Complaint</option>
+              <option value="WorkOrder">WorkOrder</option>
+              <option value="InfrastructureAsset">InfrastructureAsset</option>
+              <option value="ComplaintDuplicate">ComplaintDuplicate</option>
+              <option value="AIAnalysis">AIAnalysis</option>
               <option value="Department">Department</option>
               <option value="ComplaintCategory">ComplaintCategory</option>
-              <option value="RefreshToken">RefreshToken</option>
+              <option value="SLAPolicy">SLAPolicy</option>
+              <option value="GeographicZone">GeographicZone</option>
+              <option value="Ward">Ward</option>
               <option value="SystemSetting">SystemSetting</option>
             </select>
           </div>

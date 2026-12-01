@@ -3,6 +3,9 @@ import { hashPassword } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { sanitizeUser, sendSuccess } from '../utils/response.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { recordSecurityEvent } from '../services/securityEventService.js';
+import { ALL_USER_ROLES } from '../validators/adminValidators.js';
+import { ROLE_PERMISSION_MATRIX } from '../services/rbacService.js';
 
 function toSlug(name) {
   return name
@@ -18,9 +21,7 @@ export async function listUsers(req, res, next) {
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 15)));
     const search = String(req.query.search || '').trim();
-    const role = req.query.role && ['CITIZEN', 'ADMIN', 'SUPER_ADMIN'].includes(req.query.role)
-      ? req.query.role
-      : undefined;
+    const role = req.query.role && ALL_USER_ROLES.includes(req.query.role) ? req.query.role : undefined;
     const isActive =
       req.query.isActive === 'true' ? true : req.query.isActive === 'false' ? false : undefined;
 
@@ -44,8 +45,10 @@ export async function listUsers(req, res, next) {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          department: { select: { id: true, name: true, slug: true } },
-          _count: { select: { complaints: true } },
+          department: { select: { id: true, name: true, slug: true, code: true } },
+          ward: { select: { id: true, name: true, code: true } },
+          fieldWorkerProfile: true,
+          _count: { select: { complaints: true, assignedWorkOrders: true } },
         },
       }),
       prisma.user.count({ where }),
@@ -59,6 +62,7 @@ export async function listUsers(req, res, next) {
         users: users.map((u) => ({
           ...sanitizeUser(u),
           complaintCount: u._count.complaints,
+          workOrderCount: u._count.assignedWorkOrders,
         })),
       },
       {
@@ -77,7 +81,18 @@ export async function listUsers(req, res, next) {
 
 export async function createAdminAccount(req, res, next) {
   try {
-    const { fullName, email, phone, password, role, departmentId } = req.body;
+    const {
+      fullName,
+      email,
+      phone,
+      password,
+      role,
+      departmentId,
+      wardId,
+      badgeNumber,
+      specialization,
+      vehicleCode,
+    } = req.body;
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -92,6 +107,7 @@ export async function createAdminAccount(req, res, next) {
     }
 
     const passwordHash = await hashPassword(password);
+    const roleRecord = await prisma.role.findUnique({ where: { code: role } }).catch(() => null);
 
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -101,27 +117,49 @@ export async function createAdminAccount(req, res, next) {
           phone,
           passwordHash,
           role,
+          roleId: roleRecord?.id || null,
           departmentId: departmentId || null,
+          wardId: wardId || null,
           isActive: true,
         },
         include: {
-          department: { select: { id: true, name: true, slug: true } },
+          department: { select: { id: true, name: true, slug: true, code: true } },
+          ward: { select: { id: true, name: true, code: true } },
+          fieldWorkerProfile: true,
         },
       });
 
+      if (role === 'FIELD_WORKER') {
+        await tx.fieldWorkerProfile.create({
+          data: {
+            userId: user.id,
+            badgeNumber: badgeNumber || `FW-${Date.now().toString().slice(-6)}`,
+            specialization: specialization || 'General Field Maintenance',
+            vehicleCode: vehicleCode || null,
+          },
+        });
+      }
+
       await recordAuditLog(tx, {
         actorId: req.user.id,
-        action: 'ADMIN_ACCOUNT_CREATED',
+        action: 'STAFF_ACCOUNT_CREATED',
         entityType: 'User',
         entityId: user.id,
         details: { email: user.email, role: user.role, departmentId: user.departmentId },
         req,
       });
 
-      return user;
+      return tx.user.findUnique({
+        where: { id: user.id },
+        include: {
+          department: { select: { id: true, name: true, slug: true, code: true } },
+          ward: { select: { id: true, name: true, code: true } },
+          fieldWorkerProfile: true,
+        },
+      });
     });
 
-    return sendSuccess(res, 201, 'Administrator account created', {
+    return sendSuccess(res, 201, 'Account created successfully', {
       user: sanitizeUser(created),
     });
   } catch (err) {
@@ -132,14 +170,16 @@ export async function createAdminAccount(req, res, next) {
 export async function updateUserAccount(req, res, next) {
   try {
     const { id } = req.params;
-    const { fullName, phone, role, isActive, departmentId } = req.body;
+    const { fullName, phone, role, isActive, departmentId, wardId } = req.body;
 
-    const target = await prisma.user.findUnique({ where: { id } });
+    const target = await prisma.user.findUnique({
+      where: { id },
+      include: { fieldWorkerProfile: true },
+    });
     if (!target) {
       throw notFound('User account not found');
     }
 
-    // Prevent self-deactivation or self-demotion
     if (target.id === req.user.id) {
       if (isActive === false) {
         throw forbidden('You cannot deactivate your own active Super Administrator account');
@@ -149,7 +189,6 @@ export async function updateUserAccount(req, res, next) {
       }
     }
 
-    // Protect the last active SUPER_ADMIN from deactivation or demotion
     const isLosingSuperAdmin =
       target.role === 'SUPER_ADMIN' &&
       target.isActive &&
@@ -175,25 +214,51 @@ export async function updateUserAccount(req, res, next) {
       }
     }
 
+    const roleRecord = role ? await prisma.role.findUnique({ where: { code: role } }).catch(() => null) : null;
+
     const updated = await prisma.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id },
         data: {
           ...(fullName !== undefined ? { fullName } : {}),
           ...(phone !== undefined ? { phone } : {}),
-          ...(role !== undefined ? { role } : {}),
+          ...(role !== undefined ? { role, ...(roleRecord ? { roleId: roleRecord.id } : {}) } : {}),
           ...(isActive !== undefined ? { isActive } : {}),
           ...(departmentId !== undefined ? { departmentId } : {}),
+          ...(wardId !== undefined ? { wardId } : {}),
         },
         include: {
-          department: { select: { id: true, name: true, slug: true } },
+          department: { select: { id: true, name: true, slug: true, code: true } },
+          ward: { select: { id: true, name: true, code: true } },
+          fieldWorkerProfile: true,
         },
       });
+
+      if (role === 'FIELD_WORKER' && !target.fieldWorkerProfile) {
+        await tx.fieldWorkerProfile.create({
+          data: {
+            userId: id,
+            badgeNumber: `FW-${Date.now().toString().slice(-6)}`,
+            specialization: 'Municipal Field Operations',
+          },
+        });
+      }
 
       if (isActive === false) {
         await tx.refreshToken.updateMany({
           where: { userId: id, revokedAt: null },
           data: { revokedAt: new Date() },
+        });
+        await tx.session.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        await recordSecurityEvent(tx, {
+          userId: id,
+          eventType: 'ACCOUNT_DEACTIVATED_BY_ADMIN',
+          severity: 'HIGH',
+          details: { actorId: req.user.id, email: user.email },
+          req,
         });
       }
 
@@ -221,11 +286,33 @@ export async function updateUserAccount(req, res, next) {
   }
 }
 
+export async function listRbacMatrix(_req, res, next) {
+  try {
+    const roles = await prisma.role.findMany({
+      include: {
+        permissions: { include: { permission: true } },
+        _count: { select: { users: true } },
+      },
+      orderBy: { code: 'asc' },
+    });
+
+    return sendSuccess(res, 200, 'RBAC roles and permissions retrieved', {
+      roles,
+      matrix: ROLE_PERMISSION_MATRIX,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export async function listAllCategories(_req, res, next) {
   try {
     const categories = await prisma.complaintCategory.findMany({
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      include: { _count: { select: { complaints: true } } },
+      include: {
+        defaultDepartment: { select: { id: true, name: true } },
+        _count: { select: { complaints: true } },
+      },
     });
     return sendSuccess(res, 200, 'All categories retrieved', {
       categories: categories.map((c) => ({
@@ -240,7 +327,7 @@ export async function listAllCategories(_req, res, next) {
 
 export async function createCategory(req, res, next) {
   try {
-    const { name, description, iconName, defaultPriority, isActive, sortOrder } = req.body;
+    const { name, code, description, iconName, defaultPriority, defaultDepartmentId, isActive, sortOrder } = req.body;
     const slug = toSlug(name);
 
     const existing = await prisma.complaintCategory.findFirst({
@@ -252,7 +339,17 @@ export async function createCategory(req, res, next) {
 
     const category = await prisma.$transaction(async (tx) => {
       const created = await tx.complaintCategory.create({
-        data: { name, slug, description, iconName, defaultPriority, isActive, sortOrder },
+        data: {
+          name,
+          slug,
+          code: code || null,
+          description,
+          iconName,
+          defaultPriority,
+          defaultDepartmentId: defaultDepartmentId || null,
+          isActive,
+          sortOrder,
+        },
       });
 
       await recordAuditLog(tx, {
@@ -276,7 +373,7 @@ export async function createCategory(req, res, next) {
 export async function updateCategory(req, res, next) {
   try {
     const { id } = req.params;
-    const { name, description, iconName, defaultPriority, isActive, sortOrder } = req.body;
+    const { name, code, description, iconName, defaultPriority, defaultDepartmentId, isActive, sortOrder } = req.body;
 
     const existing = await prisma.complaintCategory.findUnique({ where: { id } });
     if (!existing) {
@@ -287,7 +384,7 @@ export async function updateCategory(req, res, next) {
     const category = await prisma.$transaction(async (tx) => {
       const updated = await tx.complaintCategory.update({
         where: { id },
-        data: { name, slug, description, iconName, defaultPriority, isActive, sortOrder },
+        data: { name, slug, code, description, iconName, defaultPriority, defaultDepartmentId, isActive, sortOrder },
       });
 
       await recordAuditLog(tx, {
@@ -310,7 +407,7 @@ export async function updateCategory(req, res, next) {
 
 export async function createDepartment(req, res, next) {
   try {
-    const { name, description, contactEmail, isActive } = req.body;
+    const { name, code, description, contactEmail, isActive } = req.body;
     const slug = toSlug(name);
 
     const existing = await prisma.department.findFirst({
@@ -322,7 +419,7 @@ export async function createDepartment(req, res, next) {
 
     const department = await prisma.$transaction(async (tx) => {
       const created = await tx.department.create({
-        data: { name, slug, description, contactEmail, isActive },
+        data: { name, slug, code: code || null, description, contactEmail, isActive },
       });
 
       await recordAuditLog(tx, {
@@ -346,7 +443,7 @@ export async function createDepartment(req, res, next) {
 export async function updateDepartment(req, res, next) {
   try {
     const { id } = req.params;
-    const { name, description, contactEmail, isActive } = req.body;
+    const { name, code, description, contactEmail, isActive } = req.body;
 
     const existing = await prisma.department.findUnique({ where: { id } });
     if (!existing) {
@@ -357,7 +454,7 @@ export async function updateDepartment(req, res, next) {
     const department = await prisma.$transaction(async (tx) => {
       const updated = await tx.department.update({
         where: { id },
-        data: { name, slug, description, contactEmail, isActive },
+        data: { name, slug, code, description, contactEmail, isActive },
       });
 
       await recordAuditLog(tx, {
@@ -378,16 +475,119 @@ export async function updateDepartment(req, res, next) {
   }
 }
 
+export async function createGeographicZone(req, res, next) {
+  try {
+    const data = req.body;
+    const existing = await prisma.geographicZone.findUnique({ where: { code: data.code } });
+    if (existing) throw conflict('Zone code already exists');
+
+    const zone = await prisma.$transaction(async (tx) => {
+      const created = await tx.geographicZone.create({ data });
+      await recordAuditLog(tx, {
+        actorId: req.user.id,
+        action: 'GEOGRAPHIC_ZONE_CREATED',
+        entityType: 'GeographicZone',
+        entityId: created.id,
+        details: { code: created.code, name: created.name },
+        req,
+      });
+      return created;
+    });
+    return sendSuccess(res, 201, 'Geographic zone created', { zone });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function createWard(req, res, next) {
+  try {
+    const data = req.body;
+    const existing = await prisma.ward.findUnique({ where: { code: data.code } });
+    if (existing) throw conflict('Ward code already exists');
+
+    const ward = await prisma.$transaction(async (tx) => {
+      const created = await tx.ward.create({ data });
+      await recordAuditLog(tx, {
+        actorId: req.user.id,
+        action: 'WARD_CREATED',
+        entityType: 'Ward',
+        entityId: created.id,
+        details: { code: created.code, name: created.name },
+        req,
+      });
+      return created;
+    });
+    return sendSuccess(res, 201, 'Municipal ward created', { ward });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function listSlaPolicies(_req, res, next) {
+  try {
+    const policies = await prisma.sLAPolicy.findMany({
+      orderBy: [{ priority: 'asc' }, { name: 'asc' }],
+      include: {
+        category: { select: { id: true, name: true } },
+        department: { select: { id: true, name: true } },
+      },
+    });
+    return sendSuccess(res, 200, 'SLA policies retrieved', { policies });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function upsertSlaPolicy(req, res, next) {
+  try {
+    const data = req.body;
+    const existing = await prisma.sLAPolicy.findFirst({
+      where: { categoryId: data.categoryId || null, priority: data.priority },
+    });
+
+    const policy = await prisma.$transaction(async (tx) => {
+      const saved = existing
+        ? await tx.sLAPolicy.update({ where: { id: existing.id }, data })
+        : await tx.sLAPolicy.create({ data });
+
+      await recordAuditLog(tx, {
+        actorId: req.user.id,
+        action: 'SLA_POLICY_SAVED',
+        entityType: 'SLAPolicy',
+        entityId: saved.id,
+        details: { name: saved.name, priority: saved.priority, resolutionTargetMinutes: saved.resolutionTargetMinutes },
+        req,
+      });
+      return saved;
+    });
+
+    return sendSuccess(res, 200, 'SLA policy saved', { policy });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export async function getAuditLogs(req, res, next) {
   try {
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
     const action = req.query.action ? String(req.query.action).trim() : undefined;
     const entityType = req.query.entityType ? String(req.query.entityType).trim() : undefined;
+    const search = req.query.search ? String(req.query.search).trim() : undefined;
 
     const where = {
       ...(action ? { action: { contains: action, mode: 'insensitive' } } : {}),
       ...(entityType ? { entityType: { equals: entityType } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { action: { contains: search, mode: 'insensitive' } },
+              { entityType: { contains: search, mode: 'insensitive' } },
+              { entityId: { contains: search, mode: 'insensitive' } },
+              { actor: { email: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
     };
 
     const [logs, total] = await Promise.all([
@@ -417,6 +617,151 @@ export async function getAuditLogs(req, res, next) {
         },
       }
     );
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getSecurityOverview(_req, res, next) {
+  try {
+    const now = new Date();
+    const last24h = new Date(Date.now() - 86400000);
+
+    const [
+      activeSessions,
+      failedLogins24h,
+      lockoutEvents24h,
+      rateLimitViolations24h,
+      aiUsage24h,
+      recentEvents,
+      recentAuditActions,
+    ] = await Promise.all([
+      prisma.session.findMany({
+        where: { revokedAt: null, expiresAt: { gt: now } },
+        orderBy: { lastActiveAt: 'desc' },
+        take: 50,
+        select: {
+          id: true,
+          deviceInfo: true,
+          ipAddress: true,
+          mfaVerified: true,
+          lastActiveAt: true,
+          createdAt: true,
+          user: { select: { id: true, fullName: true, email: true, role: true, mfaEnabled: true } },
+        },
+      }),
+      prisma.securityEvent.count({
+        where: { eventType: { in: ['LOGIN_FAILED', 'LOGIN_FAILED_UNKNOWN_ACCOUNT'] }, createdAt: { gte: last24h } },
+      }),
+      prisma.securityEvent.count({
+        where: { eventType: 'ACCOUNT_LOCKED', createdAt: { gte: last24h } },
+      }),
+      prisma.securityEvent.count({
+        where: { eventType: 'RATE_LIMIT_VIOLATION', createdAt: { gte: last24h } },
+      }),
+      prisma.aIUsageLog.groupBy({
+        by: ['status'],
+        where: { createdAt: { gte: last24h } },
+        _count: { _all: true },
+      }),
+      prisma.securityEvent.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+        include: {
+          user: { select: { id: true, fullName: true, email: true, role: true } },
+        },
+      }),
+      prisma.auditLog.findMany({
+        where: {
+          action: {
+            in: [
+              'STAFF_ACCOUNT_CREATED',
+              'USER_ACCOUNT_UPDATED',
+              'SYSTEM_SETTINGS_UPDATED',
+              'SESSION_REVOKED_BY_ADMIN',
+              'COMPLAINT_PRIORITY_UPDATED',
+            ],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+        include: {
+          actor: { select: { id: true, fullName: true, email: true, role: true } },
+        },
+      }),
+    ]);
+
+    return sendSuccess(res, 200, 'Security operations overview retrieved', {
+      metrics: {
+        activeSessionsCount: activeSessions.length,
+        failedLogins24h,
+        lockoutEvents24h,
+        rateLimitViolations24h,
+        aiUsage24h: aiUsage24h.map((row) => ({ status: row.status, count: row._count._all })),
+      },
+      activeSessions,
+      recentEvents,
+      privilegedActions: recentAuditActions,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function revokeAnySession(req, res, next) {
+  try {
+    const { id } = req.params;
+    const session = await prisma.session.findUnique({ where: { id } });
+    if (!session || session.revokedAt !== null) {
+      throw notFound('Active session not found');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.session.update({ where: { id }, data: { revokedAt: new Date() } });
+      await tx.refreshToken.updateMany({
+        where: { familyId: session.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      await recordSecurityEvent(tx, {
+        userId: session.userId,
+        eventType: 'SESSION_REVOKED_BY_ADMIN',
+        severity: 'HIGH',
+        details: { revokedSessionId: id, revokedBy: req.user.id },
+        req,
+      });
+
+      await recordAuditLog(tx, {
+        actorId: req.user.id,
+        action: 'SESSION_REVOKED_BY_ADMIN',
+        entityType: 'Session',
+        entityId: id,
+        details: { targetUserId: session.userId },
+        req,
+      });
+    });
+
+    return sendSuccess(res, 200, 'Session terminated by Super Administrator');
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function resolveSecurityEvent(req, res, next) {
+  try {
+    const { id } = req.params;
+    const existing = await prisma.securityEvent.findUnique({ where: { id } });
+    if (!existing) throw notFound('Security event not found');
+
+    const updated = await prisma.securityEvent.update({
+      where: { id },
+      data: {
+        resolved: true,
+        resolvedById: req.user.id,
+        resolvedAt: new Date(),
+      },
+    });
+    return sendSuccess(res, 200, 'Security event marked resolved', { event: updated });
   } catch (err) {
     return next(err);
   }

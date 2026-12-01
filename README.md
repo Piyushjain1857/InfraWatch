@@ -1,203 +1,116 @@
-# InfraWatch — Smart Infrastructure Monitoring System
+# InfraWatch AI
 
-**Tagline:** *Report. Monitor. Resolve.*
+**Smarter Infrastructure. Safer Cities.**
 
-InfraWatch is a full-stack civic infrastructure reporting, triage, geospatial monitoring, and resolution tracking platform connecting citizens with municipal infrastructure departments.
-
----
-
-## Architecture & Technology Stack
-
-- **Frontend:** React 18, Vite, JavaScript (ES6+), Regular CSS (custom civic design tokens), React Router DOM, Axios, Lucide React, Recharts, Leaflet + OpenStreetMap (`leaflet.markercluster`)
-- **Backend:** Node.js, Express.js (ES Modules), REST API (`/api/v1`), Prisma ORM, Zod validation, Multer + Sharp (magic-byte inspection, image re-encoding, EXIF stripping), Argon2id password hashing, Swagger/OpenAPI
-- **Database:** PostgreSQL (local PostgreSQL 15/16+ or cloud Neon PostgreSQL)
-- **Storage:** Private local filesystem (`UPLOAD_DIR`) for development; S3-compatible object storage (`STORAGE_PROVIDER=s3`) for production
+InfraWatch AI is an enterprise-grade, AI-assisted Smart City Infrastructure Intelligence and Management Platform. It upgrades traditional civic grievance portals into a closed-loop urban operations system combining multimodal Gemini photo analysis, PostGIS spatial duplicate prevention, weighted 0–100 priority scoring, 12-stage lifecycle state governance, mobile-first field dispatch, automated SLA escalation, infrastructure asset QR registries, predictive maintenance risk scoring, bilingual English/Hindi support, and live Socket.IO + public transparency views.
 
 ---
 
-## Project Structure
+## Core Capabilities
 
-```text
-InfraWatch/
-├── frontend/
-│   ├── src/
-│   │   ├── components/    # Reusable dialogs, responsive tables, Leaflet maps, badges
-│   │   ├── pages/         # Public, auth, citizen, admin, and super-admin views
-│   │   ├── layouts/       # PublicLayout and DashboardLayout (with mobile drawer)
-│   │   ├── context/       # AuthContext, NotificationContext (SSE + polling), ToastContext
-│   │   ├── services/      # Axios client with in-memory CSRF + auto token refresh
-│   │   ├── hooks/         # useDebounce
-│   │   ├── styles/        # tokens.css, global.css, components.css
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── package.json
-│   └── .env.example
-├── backend/
-│   ├── src/
-│   │   ├── controllers/
-│   │   ├── routes/
-│   │   ├── middleware/
-│   │   ├── services/
-│   │   ├── validators/
-│   │   ├── utils/
-│   │   ├── app.js
-│   │   └── server.js
-│   ├── prisma/
-│   │   ├── schema.prisma
-│   │   ├── migrations/
-│   │   └── seed.js
-│   ├── tests/
-│   ├── package.json
-│   └── .env.example
-├── docker-compose.yml
-├── .gitignore
-├── package.json
-└── README.md
-```
+| Domain | Implemented Modules |
+| --- | --- |
+| **6-Role Access Architecture** | `CITIZEN`, `FIELD_WORKER`, `DEPARTMENT_MANAGER`, `ADMIN`, `SUPER_ADMIN`, `AUDITOR` (strictly read-only compliance verification) |
+| **AI Decision Support (`@google/genai`)** | Multimodal damage detection from citizen photos, before/after repair comparison, contextual role-scoped Copilot assistant, automated EN/HI translation, predictive & report narratives, plus deterministic heuristic fallback when `AI_ENABLED=false` or `GEMINI_API_KEY` is omitted |
+| **Geospatial Intelligence** | PostGIS `geography(Point, 4326)` columns + GiST spatial indexes (`ST_DWithin`, `ST_Distance`, `ST_SnapToGrid`) with automated Haversine SQL fallback when PostGIS extension is absent |
+| **Duplicate Prevention** | Pre-submission radius + category + text + 64-bit dHash perceptual image similarity check, "Support Existing Complaint" boost, and manual Administrative Duplicate Review queue (never auto-merged) |
+| **Priority Recommendation Engine** | Transparent 0–100 scoring across category severity, citizen support count, age, safety keywords, ward/asset vulnerability, department backlog, and SLA proximity, with audited admin override |
+| **12-Stage Lifecycle State Machine** | Server-enforced transition graph (`SUBMITTED` → `UNDER_REVIEW` → `VERIFIED` → `ASSIGNED` → `IN_PROGRESS` → `REPAIR_COMPLETED` → `QUALITY_VERIFICATION` → `RESOLVED` → `REOPENED`, plus `DUPLICATE` / `REJECTED` / `CANCELLED`) while preserving simplified `PENDING` / `IN_PROGRESS` / `RESOLVED` summaries |
+| **Field Worker Operations** | Mobile-first repair console with task queue, OpenStreetMap navigation links, Accept / Start / Pause / Progress / Complete flows, before/after photos, workload stats, and explicit opt-in shift location consent |
+| **SLA & Escalation Engine** | Category/priority SLA policy rules (`CRITICAL` 4h, `HIGH` 24h, `MEDIUM` 72h, `LOW` 7d demo defaults), BullMQ + Redis repeatable worker with idempotent `SLAEscalation` keys and local `setInterval` fallback |
+| **Asset Registry & QR Reporting** | City asset catalog (`ROAD`, `STREETLIGHT`, `DRAINAGE`, `TRAFFIC_SIGNAL`, etc.), inspection/maintenance history, scannable QR generation (`qrcode`), and public `/asset/:qrToken` complaint prefill |
+| **Reporting & Real-Time UI** | Socket.IO live workspace updates + SSE/polling fallback, CSV & formatted PDF operational exports (`pdfkit`), offline IndexedDB complaint draft sync, Light/Dark/System theme parity, and public transparency portal |
 
 ---
 
-## Local Development Setup
+## Strict Technology Stack
 
-### 1. Install Prerequisites (Node.js & PostgreSQL)
-
-#### macOS (Homebrew)
-```bash
-brew install node@22 postgresql@16
-brew services start postgresql@16
-```
-
-#### Windows
-1. Install Node.js LTS (>= 20) from https://nodejs.org/
-2. Install PostgreSQL 16 from https://www.postgresql.org/download/windows/ (remember the `postgres` password you choose during setup, or run Docker Desktop with `docker compose up -d`).
-
-#### Linux (Ubuntu / Debian)
-```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y nodejs postgresql postgresql-contrib
-sudo systemctl enable --now postgresql
-```
-
-#### Optional: Docker Compose for PostgreSQL
-```bash
-docker compose up -d
-```
-This starts PostgreSQL 16 on `localhost:5432` with database `infrawatch`, user `infrawatch`, and password `infrawatch_dev_password`.
+- **Frontend:** React 18, Vite, JavaScript ES6+, custom design-token CSS (no Tailwind/Bootstrap/TypeScript), React Router DOM, TanStack Query, Axios, Lucide React, Recharts, Leaflet (`leaflet.markercluster`, `leaflet.heat`), `socket.io-client`.
+- **Backend:** Node.js (ES Modules), Express.js, Prisma ORM, Zod, Socket.IO, BullMQ, Redis (`ioredis`), Argon2id, Multer, Sharp, `qrcode`, `pdfkit`, Swagger UI (`swagger-ui-express`).
+- **Database & Storage:** PostgreSQL 16 + PostGIS, Prisma migrations + custom SQL spatial/FTS migrations, Local filesystem storage adapter + S3 / Cloudflare R2-compatible adapter.
+- **AI:** Server-side Google Gemini SDK (`@google/genai`) with Zod structured-output validation and `AIUsageLog` audit tracking.
 
 ---
 
-### 2. Install Project Dependencies
-From the repository root:
+## Quick Start (Local Development)
+
+### Prerequisites
+
+- Node.js `>= 20`
+- PostgreSQL 16 (PostGIS optional locally; automatic Haversine SQL fallback activates if extension is unavailable)
+- Redis 7+ (optional locally; BullMQ queues automatically fall back to local interval SLA checks when `REDIS_URL` is omitted or unreachable)
+
+### 1. Install Dependencies
+
 ```bash
 npm install
 ```
 
-### 3. Create the PostgreSQL Database
-If using local PostgreSQL directly (not Docker):
-```bash
-psql -U postgres -c "CREATE DATABASE infrawatch;"
-```
-*(On macOS Homebrew, replace `-U postgres` with your macOS username if `postgres` role does not exist.)*
+### 2. Configure Environment
 
-### 4. Configure Environment Variables
-Copy the example environment files and populate secrets:
+Copy `backend/.env.example` to `backend/.env` and customize secrets, DB URL, optional `REDIS_URL`, and optional `GEMINI_API_KEY`:
 
 ```bash
 cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
 ```
 
-Generate strong random secrets (32+ bytes) for `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `CSRF_SECRET` in `backend/.env`:
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
+Ensure `frontend/.env` points to your backend origin (default port `5001` on macOS where AirPlay occupies `5000`):
 
-Configure `DATABASE_URL` and initial Super Administrator credentials in `backend/.env`:
 ```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/infrawatch?schema=public
-SUPER_ADMIN_EMAIL=superadmin@infrawatch.gov
-SUPER_ADMIN_PASSWORD=ChooseAStrongPassword!2026
+VITE_API_URL=http://localhost:5001/api/v1
 ```
 
-### 5. Run Prisma Client Generation & Database Migrations
+### 3. Migrate & Seed Database
+
 ```bash
 npm run db:generate
-npm run db:migrate
-```
-
-### 6. Seed Default Categories, Departments & Initial Super Administrator
-```bash
+npm run db:migrate:deploy
 npm run db:seed
 ```
-This idempotently seeds:
-- **11 Infrastructure Categories** (Damaged roads, Potholes, Broken streetlights, Blocked drains, Water leakage, Garbage accumulation, Damaged footpaths, Damaged public facilities, Traffic signal problems, Sewerage problems, Other infrastructure issues)
-- **6 Municipal Departments** (Road Maintenance, Electricity, Water Supply, Sanitation, Public Works, Municipal Infrastructure)
-- **Default Platform Settings**
-- **Initial Super Administrator** (only if `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` are set in `.env`; no fake complaints or random users are generated).
 
-### 7. Start Frontend & Backend
+To load realistic non-production demonstration data across all 6 roles, wards, assets, work orders, duplicate candidates, and SLA escalations (guarded by `NODE_ENV !== 'production'` or `ALLOW_DEMO_SEED=true`):
+
+```bash
+npm run db:seed:demo
+```
+
+### 4. Start Application
+
 ```bash
 npm run dev
 ```
 
-### 8. Access the Application
-- **Frontend:** http://localhost:5173
-- **Backend API:** http://localhost:5000/api/v1/health
-- **Swagger / OpenAPI Docs (development mode):** http://localhost:5000/api-docs
+- Frontend: `http://localhost:5173`
+- Backend API: `http://localhost:5001/api/v1`
+- Swagger UI (non-production): `http://localhost:5001/api-docs`
+- OpenAPI 3.0 Spec: `http://localhost:5001/api/v1/openapi.json`
 
 ---
 
-## Automated Tests
+## Full Stack via Docker Compose (PostgreSQL + PostGIS + Redis)
 
-Ensure a test PostgreSQL database exists (default `infrawatch_test`, or set `TEST_DATABASE_URL`):
 ```bash
-psql -U postgres -c "CREATE DATABASE infrawatch_test;"
+docker compose up --build
 ```
 
-Run both backend and frontend test suites:
+- Web Portal & API Reverse Proxy: `http://localhost:8080`
+- Direct API port: `http://localhost:5001`
+
+---
+
+## Verification Commands
+
 ```bash
-npm test
+npm run lint          # ESLint across backend + frontend
+npm test              # Backend integration/security tests + Frontend Vitest suite
+npm run build         # Production Vite bundle check
 ```
 
-Run individually:
-```bash
-npm run test:backend
-npm run test:frontend
-```
-
 ---
 
-## Security Mechanisms Implemented
+## Further Documentation
 
-1. **Authentication & Sessions:** Argon2id password hashing, short-lived `HttpOnly` JWT access cookies (15m) + rotating `HttpOnly` refresh cookies (7d), automatic refresh-token family revocation on reuse detection, account lockout after 5 failed logins, single-use SHA-256 hashed password reset tokens.
-2. **CSRF Protection:** HMAC-signed double-submit CSRF tokens verified with `crypto.timingSafeEqual` + strict CORS and `Origin` allowlist checks on all cookie-authenticated mutations. No tokens or records stored in `localStorage`.
-3. **Authorization & IDOR Prevention:** Server-side role guards (`CITIZEN`, `ADMIN`, `SUPER_ADMIN`), ownership verification on complaint details/history/images/feedback, immutable status history, and protection against deactivating/demoting the last active `SUPER_ADMIN`.
-4. **File Upload Hardening:** Memory-buffered Multer uploads (max 5 files, 5 MB each), binary magic-byte inspection (`JPEG`, `PNG`, `WebP`), `sharp` pixel-bound verification & re-encoding with EXIF/GPS metadata stripped, randomized UUID filenames, path-traversal protection, private storage with authorized retrieval (`X-Content-Type-Options: nosniff`).
-5. **API & DB Safety:** Helmet headers, rate limiting (`authLimiter`, `apiLimiter`, `uploadLimiter`), Zod schema validation preventing mass assignment, Prisma parameterized queries, transaction boundaries around complaint creation/updates/audit logs/notifications, and CSV formula-injection escaping.
-
----
-
-## Deployment Readiness (Neon + Render + Vercel + S3)
-
-1. **PostgreSQL (Neon):**
-   - Provision a Neon PostgreSQL database and set `DATABASE_URL` in Render backend environment variables (`?sslmode=require`).
-   - Run `npm run db:migrate:deploy` and `npm run db:seed` in your release step.
-2. **Backend (Render Web Service):**
-   - Root/build command: `npm install && npm run db:generate && npm run db:migrate:deploy`
-   - Start command: `npm run start`
-   - Health check path: `/api/v1/health`
-   - Set `NODE_ENV=production`, `FRONTEND_URL=https://your-frontend-domain.vercel.app`, `COOKIE_SAME_SITE=none`, `STORAGE_PROVIDER=s3`, and S3 credentials (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`).
-3. **Frontend (Vercel or Render Static Site):**
-   - Build command: `npm --workspace=frontend run build`
-   - Output directory: `frontend/dist`
-   - Set `VITE_API_URL=https://your-backend.onrender.com/api/v1`.
-
----
-
-## Troubleshooting
-
-- **`Invalid environment configuration: DATABASE_URL: Required`**: Ensure `backend/.env` exists and `DATABASE_URL`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET` (32+ chars) are configured.
-- **PostgreSQL connection refused (`P1001`)**: Verify PostgreSQL service is running (`pg_isready`) and matches port `5432` in `DATABASE_URL`.
-- **Port 5000 already in use on macOS (`EADDRINUSE :::5000`)**: macOS AirPlay Receiver (`ControlCenter`) listens on port `5000` by default. Either disable AirPlay Receiver in macOS System Settings or set `PORT=5001` in `backend/.env` (and update `VITE_API_URL=http://localhost:5001/api/v1` in `frontend/.env` and `frontend/vite.config.js` proxy target).
-- **Cross-origin cookie issues in production**: Verify `FRONTEND_URL` matches the exact deployed frontend origin (`https://...`) and `NODE_ENV=production` / `COOKIE_SAME_SITE=none` over HTTPS.
-- **Map tiles not visible**: Confirm internet access to `tile.openstreetmap.org` and that Leaflet CSS is bundled without CSP blocks.
+- [System Architecture](docs/ARCHITECTURE.md)
+- [Database Schema, PostGIS & Backups](docs/DATABASE.md)
+- [Security Posture & Threat Controls](docs/SECURITY.md)
+- [Deployment Guide, Limits & Demo Walkthrough](docs/DEPLOYMENT.md)

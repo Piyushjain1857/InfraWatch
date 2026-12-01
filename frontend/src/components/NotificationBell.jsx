@@ -6,12 +6,21 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { formatDateTime } from './StatusBadge.jsx';
 
 export function NotificationBell() {
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
-  const { isAdmin } = useAuth();
+  const { notifications, unreadCount, markAsRead, markAllAsRead, socketConnected } = useNotifications();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
 
-  const notificationsPage = isAdmin ? '/admin/notifications' : '/citizen/notifications';
-  const detailBase = isAdmin ? '/admin/complaints' : '/citizen/complaints';
+  const role = user?.role;
+  const basePath =
+    role === 'FIELD_WORKER'
+      ? '/worker'
+      : role === 'AUDITOR'
+        ? '/auditor'
+        : ['ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER'].includes(role)
+          ? '/admin'
+          : '/citizen';
+  const notificationsPage = `${basePath}/notifications`;
+  const detailBase = role === 'AUDITOR' ? '/auditor/complaints' : role === 'FIELD_WORKER' ? '/worker' : `${basePath}/complaints`;
 
   return (
     <div style={{ position: 'relative' }}>
@@ -24,6 +33,18 @@ export function NotificationBell() {
         style={{ position: 'relative', minWidth: '40px', minHeight: '40px' }}
       >
         <Bell size={19} aria-hidden="true" />
+        <span
+          title={socketConnected ? 'Real-time Socket.IO connected' : 'Polling synchronization active'}
+          style={{
+            position: 'absolute',
+            bottom: '5px',
+            left: '6px',
+            width: '7px',
+            height: '7px',
+            borderRadius: '50%',
+            backgroundColor: socketConnected ? '#16a34a' : '#f59e0b',
+          }}
+        />
         {unreadCount > 0 && (
           <span
             style={{
@@ -123,7 +144,7 @@ export function NotificationBell() {
                   </p>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
                     <span>{formatDateTime(item.createdAt)}</span>
-                    {item.complaintId && (
+                    {item.complaintId && role !== 'FIELD_WORKER' && (
                       <Link to={`${detailBase}/${item.complaintId}`} onClick={() => setOpen(false)}>
                         View Issue
                       </Link>

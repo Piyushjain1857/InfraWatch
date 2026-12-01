@@ -3,14 +3,22 @@ import {
   createAdminAccount,
   createCategory,
   createDepartment,
+  createGeographicZone,
+  createWard,
   getAuditLogs,
+  getSecurityOverview,
   getSystemSettings,
   listAllCategories,
+  listRbacMatrix,
+  listSlaPolicies,
   listUsers,
+  resolveSecurityEvent,
+  revokeAnySession,
   updateCategory,
   updateDepartment,
   updateSystemSettings,
   updateUserAccount,
+  upsertSlaPolicy,
 } from '../controllers/superAdminController.js';
 import { getAdminDepartmentsWorkload } from '../controllers/adminController.js';
 import { authenticate, authorizeRoles } from '../middleware/authMiddleware.js';
@@ -21,7 +29,10 @@ import {
   createAdminSchema,
   departmentSchema,
   settingsUpdateSchema,
+  slaPolicySchema,
   updateUserSchema,
+  wardSchema,
+  zoneSchema,
 } from '../validators/adminValidators.js';
 
 export function createSuperAdminRouter() {
@@ -32,6 +43,7 @@ export function createSuperAdminRouter() {
   router.get('/users', listUsers);
   router.post('/admins', validateBody(createAdminSchema), createAdminAccount);
   router.patch('/users/:id', validateParams(uuidParamSchema), validateBody(updateUserSchema), updateUserAccount);
+  router.get('/rbac', listRbacMatrix);
 
   router.get('/categories', listAllCategories);
   router.post('/categories', validateBody(categorySchema), createCategory);
@@ -40,6 +52,16 @@ export function createSuperAdminRouter() {
   router.get('/departments', getAdminDepartmentsWorkload);
   router.post('/departments', validateBody(departmentSchema), createDepartment);
   router.patch('/departments/:id', validateParams(uuidParamSchema), validateBody(departmentSchema.partial()), updateDepartment);
+
+  router.post('/zones', validateBody(zoneSchema), createGeographicZone);
+  router.post('/wards', validateBody(wardSchema), createWard);
+
+  router.get('/sla-policies', listSlaPolicies);
+  router.post('/sla-policies', validateBody(slaPolicySchema), upsertSlaPolicy);
+
+  router.get('/security/overview', getSecurityOverview);
+  router.delete('/security/sessions/:id', validateParams(uuidParamSchema), revokeAnySession);
+  router.patch('/security/events/:id/resolve', validateParams(uuidParamSchema), resolveSecurityEvent);
 
   router.get('/audit-logs', getAuditLogs);
   router.get('/settings', getSystemSettings);

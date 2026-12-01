@@ -171,6 +171,41 @@ export function AdminAnalyticsPage() {
             </ResponsiveContainer>
           </div>
         </section>
+
+        <section className="iw-card">
+          <h2 style={{ fontSize: '1.0625rem', marginBottom: '0.75rem' }}>Ward-Wise Comparison</h2>
+          <div style={{ width: '100%', height: 280 }}>
+            <ResponsiveContainer>
+              <BarChart data={data?.byWard || []}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="ward" fontSize={11} interval={0} angle={-15} textAnchor="end" height={55} />
+                <YAxis allowDecimals={false} fontSize={12} />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey="total" name="Total" fill="#1E3A5F" />
+                <Bar dataKey="resolved" name="Resolved" fill="#16A34A" />
+                <Bar dataKey="critical" name="Critical" fill="#DC2626" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        <section className="iw-card">
+          <h2 style={{ fontSize: '1.0625rem', marginBottom: '0.75rem' }}>SLA Compliance Rate by Department (%)</h2>
+          <div style={{ width: '100%', height: 280 }}>
+            <ResponsiveContainer>
+              <BarChart data={data?.byDepartment || []}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="department" fontSize={10} interval={0} angle={-15} textAnchor="end" height={60} />
+                <YAxis domain={[0, 100]} fontSize={12} />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey="slaComplianceRate" name="SLA Compliance (%)" fill="#0D9488" />
+                <Bar dataKey="avgResolutionHours" name="Avg Resolution (hrs)" fill="#D97706" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
       </div>
     </div>
   );

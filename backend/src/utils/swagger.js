@@ -1,303 +1,216 @@
 export const openApiSpec = {
-  openapi: '3.0.3',
+  openapi: "3.0.3",
   info: {
-    title: 'InfraWatch API',
-    version: '1.0.0',
+    title: "InfraWatch AI API",
+    version: "2.0.0",
     description:
-      'Smart Infrastructure Monitoring System (Report. Monitor. Resolve.) REST API documentation. Cookie-based JWT + CSRF authentication.',
+      "InfraWatch AI — Smarter Infrastructure. Safer Cities. Enterprise civic infrastructure intelligence platform REST API with cookie-based JWT + MFA + CSRF authentication, PostGIS geospatial intelligence, Gemini AI damage analysis, SLA escalation, and role-scoped workflows.",
   },
-  servers: [
-    {
-      url: '/api/v1',
-      description: 'Version 1 API',
-    },
-  ],
+  servers: [{ url: "/api/v1", description: "Version 1 API" }],
   components: {
     securitySchemes: {
-      cookieAuth: {
-        type: 'apiKey',
-        in: 'cookie',
-        name: 'iw_access',
-      },
-      csrfHeader: {
-        type: 'apiKey',
-        in: 'header',
-        name: 'X-CSRF-Token',
-      },
+      cookieAuth: { type: "apiKey", in: "cookie", name: "iw_access" },
+      csrfHeader: { type: "apiKey", in: "header", name: "X-CSRF-Token" },
     },
   },
   tags: [
-    { name: 'Health', description: 'Service readiness and health probes' },
-    { name: 'Public', description: 'Public landing metrics, tracking, and anonymized issue map' },
-    { name: 'Auth', description: 'Registration, login, token rotation, password reset' },
-    { name: 'Profile', description: 'Authenticated user profile and password management' },
-    { name: 'Complaints', description: 'Citizen complaint submission, tracking, and feedback' },
-    { name: 'Notifications', description: 'Database-backed real-time notifications' },
-    { name: 'Admin', description: 'Administrative complaint triage, analytics, maps, and CSV reports' },
-    { name: 'SuperAdmin', description: 'Account management, categories, departments, audit logs, settings' },
+    { name: "Health", description: "Health, readiness, and dependency probes" },
+    {
+      name: "Public",
+      description:
+        "Transparency portal, tracking lookup, generalized map, and asset QR scan",
+    },
+    {
+      name: "Auth",
+      description:
+        "Registration, login, TOTP MFA, session revocation, token rotation",
+    },
+    {
+      name: "Complaints",
+      description:
+        "Submission, duplicate check, support endorsement, reopening, feedback",
+    },
+    {
+      name: "AI",
+      description:
+        "Gemini damage detection, repair verification, translation, copilot, predictive risk",
+    },
+    {
+      name: "WorkOrders",
+      description:
+        "Field worker work order dispatch, execution, and quality verification",
+    },
+    {
+      name: "Assets",
+      description:
+        "Infrastructure asset registry, QR codes, inspections, and maintenance",
+    },
+    {
+      name: "Admin",
+      description:
+        "Command center, lifecycle state machine, duplicates, priority override, SLA",
+    },
+    {
+      name: "Reports",
+      description: "CSV, PDF, and executive summary reporting",
+    },
+    {
+      name: "SuperAdmin",
+      description:
+        "RBAC, users, zones/wards, SLA policies, security ops, audit logs, settings",
+    },
   ],
   paths: {
-    '/health': {
+    "/health": {
       get: {
-        tags: ['Health'],
-        summary: 'API & Database Health Check',
-        responses: { 200: { description: 'Healthy' }, 503: { description: 'Database unavailable' } },
+        tags: ["Health"],
+        summary: "Liveness probe (DB, PostGIS, Redis, Jobs)",
       },
     },
-    '/public/stats': {
+    "/ready": { get: { tags: ["Health"], summary: "Readiness probe" } },
+    "/public/stats": {
       get: {
-        tags: ['Public'],
-        summary: 'Aggregate platform statistics and anonymized recent resolved complaints',
-        responses: { 200: { description: 'Stats retrieved' } },
+        tags: ["Public"],
+        summary: "Public aggregate statistics & categories",
       },
     },
-    '/public/track/{trackingId}': {
+    "/public/transparency": {
       get: {
-        tags: ['Public'],
-        summary: 'Public complaint status tracking by tracking ID (PII excluded)',
-        parameters: [{ name: 'trackingId', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Tracking summary' }, 404: { description: 'Not found' } },
+        tags: ["Public"],
+        summary: "Public transparency ward/department performance",
       },
     },
-    '/public/map': {
+    "/public/track/{trackingId}": {
       get: {
-        tags: ['Public'],
-        summary: 'Anonymized map markers for public infrastructure overview',
-        responses: { 200: { description: 'Map markers' } },
+        tags: ["Public"],
+        summary: "Privacy-safe complaint status lookup",
       },
     },
-    '/categories': {
+    "/public/map": {
       get: {
-        tags: ['Public'],
-        summary: 'List active infrastructure categories',
-        responses: { 200: { description: 'Categories list' } },
+        tags: ["Public"],
+        summary: "Generalized public markers & hotspots",
       },
     },
-    '/departments': {
-      get: {
-        tags: ['Public'],
-        summary: 'List active departments',
-        responses: { 200: { description: 'Departments list' } },
-      },
+    "/public/assets/qr/{qrToken}": {
+      get: { tags: ["Public"], summary: "Resolve scanned asset QR token" },
     },
-    '/auth/csrf-token': {
-      get: {
-        tags: ['Auth'],
-        summary: 'Issue signed CSRF cookie and token',
-        responses: { 200: { description: 'CSRF token issued' } },
-      },
+    "/auth/register": {
+      post: { tags: ["Auth"], summary: "Register CITIZEN account" },
     },
-    '/auth/register': {
+    "/auth/login": {
       post: {
-        tags: ['Auth'],
-        summary: 'Register a new CITIZEN account',
-        responses: { 201: { description: 'Registered' }, 400: { description: 'Validation error' } },
+        tags: ["Auth"],
+        summary: "Sign in (with optional MFA challenge)",
       },
     },
-    '/auth/login': {
+    "/auth/mfa/setup": {
+      post: { tags: ["Auth"], summary: "Initialize TOTP MFA QR secret" },
+    },
+    "/auth/mfa/enable": {
       post: {
-        tags: ['Auth'],
-        summary: 'Authenticate user and set HttpOnly JWT & refresh cookies',
-        responses: { 200: { description: 'Authenticated' }, 401: { description: 'Invalid credentials' } },
+        tags: ["Auth"],
+        summary: "Confirm TOTP MFA and generate backup codes",
       },
     },
-    '/auth/logout': {
+    "/auth/sessions": {
+      get: { tags: ["Auth"], summary: "List current active sessions" },
+    },
+    "/complaints/check-duplicates": {
       post: {
-        tags: ['Auth'],
-        summary: 'Revoke refresh token and clear session cookies',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        responses: { 200: { description: 'Logged out' } },
+        tags: ["Complaints"],
+        summary: "PostGIS-assisted duplicate preview",
       },
     },
-    '/auth/refresh': {
-      post: {
-        tags: ['Auth'],
-        summary: 'Rotate refresh token and issue new access token',
-        responses: { 200: { description: 'Tokens rotated' }, 401: { description: 'Invalid or reused token' } },
-      },
-    },
-    '/auth/forgot-password': {
-      post: {
-        tags: ['Auth'],
-        summary: 'Request password reset link',
-        responses: { 200: { description: 'Generic confirmation' } },
-      },
-    },
-    '/auth/reset-password': {
-      post: {
-        tags: ['Auth'],
-        summary: 'Reset password using single-use reset token',
-        responses: { 200: { description: 'Password reset' }, 400: { description: 'Invalid or expired token' } },
-      },
-    },
-    '/auth/me': {
+    "/complaints/nearby": {
       get: {
-        tags: ['Auth'],
-        summary: 'Get current authenticated user session',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Current user' }, 401: { description: 'Unauthorized' } },
+        tags: ["Complaints"],
+        summary: "Find nearby complaints by radius",
       },
     },
-    '/complaints': {
+    "/complaints": {
       post: {
-        tags: ['Complaints'],
-        summary: 'Submit new complaint with up to 5 validated images (multipart/form-data)',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        responses: { 201: { description: 'Complaint created' } },
+        tags: ["Complaints"],
+        summary: "Submit complaint with validated images",
       },
     },
-    '/complaints/my': {
-      get: {
-        tags: ['Complaints'],
-        summary: 'List citizen own complaints with filtering & pagination',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Paginated complaints' } },
-      },
-    },
-    '/complaints/{id}': {
-      get: {
-        tags: ['Complaints'],
-        summary: 'Get complaint detail (owner or admin)',
-        security: [{ cookieAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Complaint detail' }, 403: { description: 'Forbidden' } },
-      },
-    },
-    '/complaints/{id}/history': {
-      get: {
-        tags: ['Complaints'],
-        summary: 'Get immutable status history for a complaint',
-        security: [{ cookieAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Status history' } },
-      },
-    },
-    '/complaints/{id}/feedback': {
+    "/complaints/{id}/support": {
       post: {
-        tags: ['Complaints'],
-        summary: 'Submit citizen feedback after resolution',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 201: { description: 'Feedback saved' } },
+        tags: ["Complaints"],
+        summary: "Endorse & add evidence to existing complaint",
       },
     },
-    '/admin/complaints': {
+    "/complaints/{id}/reopen": {
+      post: { tags: ["Complaints"], summary: "Reopen resolved complaint" },
+    },
+    "/ai/analyze-damage": {
+      post: {
+        tags: ["AI"],
+        summary: "Gemini multimodal infrastructure damage analysis",
+      },
+    },
+    "/ai/complaints/{id}/verify-repair": {
+      post: {
+        tags: ["AI"],
+        summary: "Before-and-after repair visual verification",
+      },
+    },
+    "/ai/copilot": {
+      post: { tags: ["AI"], summary: "Role-scoped InfraWatch AI Copilot" },
+    },
+    "/ai/predictive-maintenance": {
       get: {
-        tags: ['Admin'],
-        summary: 'Paginated, searchable, filterable administrative complaint list',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Complaint list' }, 403: { description: 'Forbidden' } },
+        tags: ["AI"],
+        summary: "Predictive maintenance risk intelligence",
       },
     },
-    '/admin/complaints/{id}/status': {
+    "/work-orders": {
+      get: {
+        tags: ["WorkOrders"],
+        summary: "List role-scoped field work orders",
+      },
+      post: {
+        tags: ["WorkOrders"],
+        summary: "Assign work order to field worker",
+      },
+    },
+    "/assets": {
+      get: { tags: ["Assets"], summary: "List infrastructure assets" },
+      post: { tags: ["Assets"], summary: "Register infrastructure asset" },
+    },
+    "/assets/{id}/qr": {
+      get: { tags: ["Assets"], summary: "Generate asset QR code" },
+    },
+    "/admin/dashboard": {
+      get: { tags: ["Admin"], summary: "Command center KPIs & live feed" },
+    },
+    "/admin/complaints/{id}/lifecycle": {
       patch: {
-        tags: ['Admin'],
-        summary: 'Update complaint status (requires resolution remark when RESOLVED)',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Status updated' } },
+        tags: ["Admin"],
+        summary: "12-stage lifecycle state transition",
       },
     },
-    '/admin/complaints/bulk-status': {
-      patch: {
-        tags: ['Admin'],
-        summary: 'Bulk update complaint statuses with audit logging',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        responses: { 200: { description: 'Bulk updated' } },
-      },
+    "/admin/duplicates": {
+      get: { tags: ["Admin"], summary: "Duplicate candidate review queue" },
     },
-    '/admin/complaints/{id}/priority': {
-      patch: {
-        tags: ['Admin'],
-        summary: 'Update complaint priority',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Priority updated' } },
-      },
-    },
-    '/admin/complaints/{id}/assign': {
-      patch: {
-        tags: ['Admin'],
-        summary: 'Assign complaint to a department',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Assigned' } },
-      },
-    },
-    '/admin/complaints/{id}/remarks': {
-      post: {
-        tags: ['Admin'],
-        summary: 'Add public or internal administrative remark',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 201: { description: 'Remark added' } },
-      },
-    },
-    '/admin/complaints/{id}/resolution-images': {
-      post: {
-        tags: ['Admin'],
-        summary: 'Upload resolution evidence photos',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 201: { description: 'Images uploaded' } },
-      },
-    },
-    '/admin/dashboard': {
+    "/reports/preview": {
       get: {
-        tags: ['Admin'],
-        summary: 'Administrative dashboard KPI summary',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'KPI stats' } },
+        tags: ["Reports"],
+        summary: "Generate operational report preview",
       },
     },
-    '/admin/analytics': {
-      get: {
-        tags: ['Admin'],
-        summary: 'Database-driven charts and trend analytics',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Analytics data' } },
-      },
+    "/reports/pdf": {
+      get: { tags: ["Reports"], summary: "Download PDF operational report" },
     },
-    '/admin/reports/export': {
-      get: {
-        tags: ['Admin'],
-        summary: 'Export filtered complaint records as CSV',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'CSV file download' } },
-      },
+    "/reports/csv": {
+      get: { tags: ["Reports"], summary: "Download CSV operational report" },
     },
-    '/super-admin/users': {
-      get: {
-        tags: ['SuperAdmin'],
-        summary: 'List all users and administrators',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Users list' } },
-      },
+    "/super-admin/security/overview": {
+      get: { tags: ["SuperAdmin"], summary: "Security operations dashboard" },
     },
-    '/super-admin/admins': {
-      post: {
-        tags: ['SuperAdmin'],
-        summary: 'Create new administrator or super administrator account',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        responses: { 201: { description: 'Admin created' } },
-      },
-    },
-    '/super-admin/users/{id}': {
-      patch: {
-        tags: ['SuperAdmin'],
-        summary: 'Update user role, department assignment, or activation status',
-        security: [{ cookieAuth: [], csrfHeader: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'User updated' } },
-      },
-    },
-    '/super-admin/audit-logs': {
-      get: {
-        tags: ['SuperAdmin'],
-        summary: 'Query immutable system audit logs',
-        security: [{ cookieAuth: [] }],
-        responses: { 200: { description: 'Audit logs' } },
-      },
+    "/super-admin/sla-policies": {
+      get: { tags: ["SuperAdmin"], summary: "List SLA policies" },
+      post: { tags: ["SuperAdmin"], summary: "Create or update SLA policy" },
     },
   },
 };

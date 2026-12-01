@@ -27,12 +27,10 @@ function getS3Client() {
 function detectImageSignature(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
 
-  // JPEG: FF D8 FF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return { format: 'jpeg', mimeType: 'image/jpeg', ext: '.jpg' };
   }
 
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
     buffer[0] === 0x89 &&
     buffer[1] === 0x50 &&
@@ -46,7 +44,6 @@ function detectImageSignature(buffer) {
     return { format: 'png', mimeType: 'image/png', ext: '.png' };
   }
 
-  // WebP: "RIFF" + 4 bytes + "WEBP"
   if (
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buffer.subarray(8, 12).toString('ascii') === 'WEBP'
@@ -55,6 +52,47 @@ function detectImageSignature(buffer) {
   }
 
   return null;
+}
+
+/**
+ * Compute a 64-bit difference hash (dHash) from an image buffer for duplicate similarity comparison.
+ */
+export async function computePerceptualHash(buffer) {
+  try {
+    const raw = await sharp(buffer)
+      .grayscale()
+      .resize(9, 8, { fit: 'fill' })
+      .raw()
+      .toBuffer();
+
+    let bits = '';
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        const left = raw[y * 9 + x];
+        const right = raw[y * 9 + x + 1];
+        bits += left > right ? '1' : '0';
+      }
+    }
+    return BigInt(`0b${bits}`).toString(16).padStart(16, '0');
+  } catch {
+    return null;
+  }
+}
+
+export function computeHashSimilarity(hashA, hashB) {
+  if (!hashA || !hashB || hashA.length !== 16 || hashB.length !== 16) return 0;
+  try {
+    const xor = BigInt(`0x${hashA}`) ^ BigInt(`0x${hashB}`);
+    let dist = 0;
+    let v = xor;
+    while (v > 0n) {
+      dist += Number(v & 1n);
+      v >>= 1n;
+    }
+    return Number((1 - dist / 64).toFixed(3));
+  } catch {
+    return 0;
+  }
 }
 
 export async function sanitizeAndReencodeImage(file) {
@@ -107,6 +145,8 @@ export async function sanitizeAndReencodeImage(file) {
   }
 
   const cleanBuffer = await pipeline.toBuffer();
+  const cleanMeta = await sharp(cleanBuffer).metadata().catch(() => ({}));
+  const perceptualHash = await computePerceptualHash(cleanBuffer);
   const storageKey = `${crypto.randomUUID()}${detected.ext}`;
 
   return {
@@ -114,6 +154,9 @@ export async function sanitizeAndReencodeImage(file) {
     storageKey,
     mimeType: detected.mimeType,
     byteSize: cleanBuffer.length,
+    width: cleanMeta.width || metadata.width || null,
+    height: cleanMeta.height || metadata.height || null,
+    perceptualHash,
   };
 }
 
@@ -138,9 +181,12 @@ export async function storeProcessedImages(files) {
   }
 
   const stored = [];
+  const isRemoteS3 = env.STORAGE_PROVIDER === 's3' || env.STORAGE_PROVIDER === 'r2';
+  const dbProvider = env.STORAGE_PROVIDER === 'r2' ? 'R2' : env.STORAGE_PROVIDER === 's3' ? 'S3' : 'LOCAL';
+
   try {
     for (const item of sanitizedList) {
-      if (env.STORAGE_PROVIDER === 's3') {
+      if (isRemoteS3) {
         const client = getS3Client();
         await client.send(
           new PutObjectCommand({
@@ -154,7 +200,11 @@ export async function storeProcessedImages(files) {
           storageKey: item.storageKey,
           mimeType: item.mimeType,
           byteSize: item.byteSize,
-          storageProvider: 'S3',
+          width: item.width,
+          height: item.height,
+          perceptualHash: item.perceptualHash,
+          storageProvider: dbProvider,
+          buffer: item.buffer,
         });
       } else {
         await fs.mkdir(env.RESOLVED_UPLOAD_DIR, { recursive: true, mode: 0o750 });
@@ -164,20 +214,23 @@ export async function storeProcessedImages(files) {
           storageKey: item.storageKey,
           mimeType: item.mimeType,
           byteSize: item.byteSize,
+          width: item.width,
+          height: item.height,
+          perceptualHash: item.perceptualHash,
           storageProvider: 'LOCAL',
+          buffer: item.buffer,
         });
       }
     }
     return stored;
   } catch (err) {
-    // Cleanup any partially written blobs on error
     await deleteStoredImages(stored).catch(() => {});
     throw err;
   }
 }
 
 export async function readStoredImage(imageRecord) {
-  if (imageRecord.storageProvider === 'S3') {
+  if (imageRecord.storageProvider === 'S3' || imageRecord.storageProvider === 'R2') {
     const client = getS3Client();
     const response = await client.send(
       new GetObjectCommand({
@@ -198,7 +251,7 @@ export async function readStoredImage(imageRecord) {
 
 export async function deleteStoredImages(images) {
   for (const img of images || []) {
-    if (img.storageProvider === 'S3') {
+    if (img.storageProvider === 'S3' || img.storageProvider === 'R2') {
       const client = getS3Client();
       await client
         .send(

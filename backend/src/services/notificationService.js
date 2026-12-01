@@ -1,5 +1,6 @@
-import { EventEmitter } from 'node:events';
-import { prisma } from '../utils/prisma.js';
+import { EventEmitter } from "node:events";
+import { prisma } from "../utils/prisma.js";
+import { emitSocketNotification } from "./socketService.js";
 
 const notificationBus = new EventEmitter();
 notificationBus.setMaxListeners(500);
@@ -13,6 +14,7 @@ export function subscribeToUserNotifications(userId, listener) {
 export function emitNotifications(notifications) {
   for (const note of notifications || []) {
     notificationBus.emit(`user:${note.userId}`, note);
+    emitSocketNotification(note);
   }
 }
 
@@ -31,14 +33,14 @@ export async function notifyComplaintSubmitted(tx, complaint, categoryName) {
     {
       userId: complaint.citizenId,
       complaintId: complaint.id,
-      type: 'COMPLAINT_SUBMITTED',
-      title: 'Complaint Submitted Successfully',
+      type: "COMPLAINT_SUBMITTED",
+      title: "Complaint Submitted Successfully",
       message: `Your report ${complaint.trackingId} (${categoryName}) has been registered and is pending review.`,
     },
   ];
 
   const admins = await tx.user.findMany({
-    where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] }, isActive: true },
+    where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, isActive: true },
     select: { id: true },
   });
 
@@ -46,7 +48,7 @@ export async function notifyComplaintSubmitted(tx, complaint, categoryName) {
     notifications.push({
       userId: admin.id,
       complaintId: complaint.id,
-      type: 'ADMIN_NEW_COMPLAINT',
+      type: "ADMIN_NEW_COMPLAINT",
       title: `New Infrastructure Report: ${complaint.trackingId}`,
       message: `${complaint.title} reported in ${complaint.city} (${categoryName}).`,
     });
@@ -56,19 +58,19 @@ export async function notifyComplaintSubmitted(tx, complaint, categoryName) {
 }
 
 export async function notifyStatusChange(tx, complaint, toStatus, remarkText) {
-  const isResolved = toStatus === 'RESOLVED';
-  const label = toStatus.replace('_', ' ');
+  const isResolved = toStatus === "RESOLVED";
+  const label = toStatus.replace(/_/g, " ");
   return createNotifications(tx, [
     {
       userId: complaint.citizenId,
       complaintId: complaint.id,
-      type: isResolved ? 'COMPLAINT_RESOLVED' : 'STATUS_UPDATED',
+      type: isResolved ? "COMPLAINT_RESOLVED" : "STATUS_UPDATED",
       title: isResolved
         ? `Complaint ${complaint.trackingId} Resolved`
         : `Complaint ${complaint.trackingId} Status Updated`,
       message: isResolved
-        ? `Your complaint "${complaint.title}" has been marked Resolved. ${remarkText ? `Note: ${remarkText}` : ''}`.trim()
-        : `Status changed to ${label}.${remarkText ? ` Note: ${remarkText}` : ''}`,
+        ? `Your complaint "${complaint.title}" has been marked Resolved. ${remarkText ? `Note: ${remarkText}` : ""}`.trim()
+        : `Status changed to ${label}.${remarkText ? ` Note: ${remarkText}` : ""}`,
     },
   ]);
 }
@@ -78,7 +80,7 @@ export async function notifyDepartmentAssigned(tx, complaint, department) {
     {
       userId: complaint.citizenId,
       complaintId: complaint.id,
-      type: 'DEPARTMENT_ASSIGNED',
+      type: "DEPARTMENT_ASSIGNED",
       title: `Department Assigned: ${complaint.trackingId}`,
       message: department
         ? `Your complaint has been assigned to ${department.name}.`
@@ -87,20 +89,20 @@ export async function notifyDepartmentAssigned(tx, complaint, department) {
   ];
 
   if (department) {
-    const deptAdmins = await tx.user.findMany({
+    const deptStaff = await tx.user.findMany({
       where: {
-        role: { in: ['ADMIN', 'SUPER_ADMIN'] },
+        role: { in: ["ADMIN", "SUPER_ADMIN", "DEPARTMENT_MANAGER"] },
         isActive: true,
         departmentId: department.id,
       },
       select: { id: true },
     });
 
-    for (const admin of deptAdmins) {
+    for (const staff of deptStaff) {
       payloads.push({
-        userId: admin.id,
+        userId: staff.id,
         complaintId: complaint.id,
-        type: 'DEPARTMENT_ASSIGNED',
+        type: "DEPARTMENT_ASSIGNED",
         title: `Assigned to ${department.name}: ${complaint.trackingId}`,
         message: `"${complaint.title}" (${complaint.city}) was assigned to your department.`,
       });
@@ -112,14 +114,14 @@ export async function notifyDepartmentAssigned(tx, complaint, department) {
 
 export async function notifyCriticalPriority(tx, complaint) {
   const admins = await tx.user.findMany({
-    where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] }, isActive: true },
+    where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, isActive: true },
     select: { id: true },
   });
 
   const payloads = admins.map((admin) => ({
     userId: admin.id,
     complaintId: complaint.id,
-    type: 'CRITICAL_ALERT',
+    type: "CRITICAL_ALERT",
     title: `CRITICAL Priority Alert: ${complaint.trackingId}`,
     message: `"${complaint.title}" in ${complaint.city} has been escalated to CRITICAL priority.`,
   }));
@@ -128,19 +130,23 @@ export async function notifyCriticalPriority(tx, complaint) {
 }
 
 export async function notifyPublicRemark(tx, complaint, content) {
-  const excerpt = content.length > 140 ? `${content.slice(0, 137)}...` : content;
+  const excerpt =
+    content.length > 140 ? `${content.slice(0, 137)}...` : content;
   return createNotifications(tx, [
     {
       userId: complaint.citizenId,
       complaintId: complaint.id,
-      type: 'REMARK_ADDED',
+      type: "REMARK_ADDED",
       title: `New Official Remark on ${complaint.trackingId}`,
       message: excerpt,
     },
   ]);
 }
 
-export async function listUserNotifications(userId, { page = 1, limit = 20, unreadOnly = false }) {
+export async function listUserNotifications(
+  userId,
+  { page = 1, limit = 20, unreadOnly = false },
+) {
   const where = {
     userId,
     ...(unreadOnly ? { isRead: false } : {}),
@@ -150,12 +156,18 @@ export async function listUserNotifications(userId, { page = 1, limit = 20, unre
   const [items, total, unreadCount] = await Promise.all([
     prisma.notification.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       skip,
       take: limit,
       include: {
         complaint: {
-          select: { id: true, trackingId: true, title: true, status: true },
+          select: {
+            id: true,
+            trackingId: true,
+            title: true,
+            status: true,
+            lifecycleStatus: true,
+          },
         },
       },
     }),

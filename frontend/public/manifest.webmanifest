@@ -1,0 +1,17 @@
+{
+  "name": "InfraWatch AI — Smart Infrastructure Platform",
+  "short_name": "InfraWatch AI",
+  "description": "Smarter Infrastructure. Safer Cities. Civic damage reporting, AI analysis, and municipal command intelligence.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a5f",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

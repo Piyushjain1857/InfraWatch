@@ -3,8 +3,14 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { LoadingSkeleton } from './FeedbackStates.jsx';
 
 export function getHomeRouteForRole(role) {
-  if (role === 'ADMIN' || role === 'SUPER_ADMIN') {
+  if (role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'DEPARTMENT_MANAGER') {
     return '/admin';
+  }
+  if (role === 'FIELD_WORKER') {
+    return '/worker';
+  }
+  if (role === 'AUDITOR') {
+    return '/auditor';
   }
   return '/citizen';
 }

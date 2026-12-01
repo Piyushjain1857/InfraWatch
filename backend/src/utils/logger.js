@@ -1,15 +1,20 @@
 const SENSITIVE_KEYS = new Set([
   'password',
-  'passwordHash',
-  'currentPassword',
-  'newPassword',
+  'passwordhash',
+  'currentpassword',
+  'newpassword',
   'token',
-  'accessToken',
-  'refreshToken',
+  'accesstoken',
+  'refreshtoken',
+  'mfasecret',
+  'mfabackupcodes',
   'secret',
   'authorization',
   'cookie',
   'smtp_password',
+  'gemini_api_key',
+  'r2_secret_access_key',
+  's3_secret_access_key',
 ]);
 
 function redact(value, depth = 0) {

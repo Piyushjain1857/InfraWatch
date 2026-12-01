@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { useSearchParams, Link } from 'react-router-dom';
+import { Lock, Search } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api.js';
 import { ErrorBanner, LoadingSkeleton } from '../../components/FeedbackStates.jsx';
-import { formatDateTime, PriorityBadge, StatusBadge } from '../../components/StatusBadge.jsx';
+import { formatDateTime, LifecycleBadge, PriorityBadge, StatusBadge } from '../../components/StatusBadge.jsx';
 
 export function TrackComplaintPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialId = searchParams.get('id') || '';
   const [trackingInput, setTrackingInput] = useState(initialId);
   const [complaint, setComplaint] = useState(null);
+  const [privacyNotice, setPrivacyNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,6 +23,7 @@ export function TrackComplaintPage() {
     try {
       const res = await api.get(`/public/track/${encodeURIComponent(clean)}`);
       setComplaint(res.data?.data?.complaint || null);
+      setPrivacyNotice(res.data?.data?.privacyNotice || '');
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to find that complaint tracking ID.'));
     } finally {
@@ -44,11 +46,11 @@ export function TrackComplaintPage() {
   };
 
   return (
-    <div className="iw-container" style={{ paddingBlock: '2.5rem', maxWidth: '840px' }}>
+    <div className="iw-container" style={{ paddingBlock: '2.5rem', maxWidth: '860px' }}>
       <div style={{ marginBottom: '1.75rem' }}>
         <h1>Track Your Complaint</h1>
         <p className="iw-muted">
-          Enter your InfraWatch tracking ID (for example <span className="iw-mono">INF-2026-000001</span>) to view live progress and public remarks.
+          Enter your InfraWatch tracking ID (for example <span className="iw-mono">INF-2026-000001</span>) to view anonymized progress and public updates.
         </p>
       </div>
 
@@ -59,7 +61,7 @@ export function TrackComplaintPage() {
               Complaint Tracking ID
             </label>
             <span id="tracking-id-hint" className="iw-hint">
-              Format: INF-YYYY-NNNNNN
+              Format: INF-YYYY-NNNNNN (or INF-DEMO-NNNNNN for demo tickets)
             </span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
               <input
@@ -71,7 +73,7 @@ export function TrackComplaintPage() {
                 onChange={(e) => setTrackingInput(e.target.value)}
                 placeholder="INF-2026-000001"
                 aria-describedby="tracking-id-hint"
-                autocorrect="off"
+                autoCorrect="off"
                 autoCapitalize="characters"
                 spellCheck={false}
                 required
@@ -98,11 +100,21 @@ export function TrackComplaintPage() {
               </div>
               <h2 style={{ fontSize: '1.25rem', marginTop: '0.25rem' }}>{complaint.title}</h2>
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
               <StatusBadge status={complaint.status} />
+              {complaint.lifecycleStatus && <LifecycleBadge lifecycleStatus={complaint.lifecycleStatus} />}
               <PriorityBadge priority={complaint.priority} />
             </div>
           </div>
+
+          {privacyNotice && (
+            <div className="iw-alert iw-alert--info" style={{ marginBottom: '1rem', alignItems: 'center' }}>
+              <Lock size={16} aria-hidden="true" />
+              <span>
+                {privacyNotice} <Link to="/login" style={{ fontWeight: 600 }}>Sign in</Link> for full authorized records.
+              </span>
+            </div>
+          )}
 
           <div className="iw-field-grid" style={{ marginBottom: '1.5rem' }}>
             <div>
@@ -134,13 +146,14 @@ export function TrackComplaintPage() {
             {complaint.statusHistory?.map((entry) => (
               <li
                 key={entry.id}
-                style={{
-                  borderInlineStart: '3px solid var(--color-accent)',
-                  paddingInlineStart: '0.875rem',
-                }}
+                style={{ borderInlineStart: '3px solid var(--color-accent)', paddingInlineStart: '0.875rem' }}
               >
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-                  <StatusBadge status={entry.toStatus} />
+                  {entry.toLifecycleStatus ? (
+                    <LifecycleBadge lifecycleStatus={entry.toLifecycleStatus} />
+                  ) : (
+                    <StatusBadge status={entry.toStatus} />
+                  )}
                   <span className="iw-muted" style={{ fontSize: '0.8rem' }}>
                     {formatDateTime(entry.createdAt)}
                   </span>

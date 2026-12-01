@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 import { prisma } from '../utils/prisma.js';
 import { env } from '../utils/env.js';
 import {
@@ -10,10 +11,16 @@ import {
   signAccessToken,
   signRefreshToken,
   verifyRefreshToken,
+  signMfaChallengeToken,
+  verifyMfaChallengeToken,
+  generateBase32Secret,
+  encryptSecret,
+  decryptSecret,
+  verifyTotpCode,
+  buildOtpAuthUri,
   REFRESH_TOKEN_TTL_MS,
 } from '../utils/crypto.js';
 import {
-  ACCESS_COOKIE,
   CSRF_COOKIE,
   REFRESH_COOKIE,
   setAuthCookies,
@@ -23,32 +30,82 @@ import {
 import { badRequest, conflict, forbidden, tooManyRequests, unauthorized } from '../utils/errors.js';
 import { sanitizeUser, sendSuccess } from '../utils/response.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { recordSecurityEvent } from '../services/securityEventService.js';
 import { sendPasswordResetEmail } from '../services/emailService.js';
+import { getPermissionsForRole } from '../services/rbacService.js';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+const USER_SESSION_INCLUDE = {
+  department: { select: { id: true, name: true, slug: true, code: true } },
+  ward: { select: { id: true, name: true, code: true } },
+  fieldWorkerProfile: {
+    select: {
+      id: true,
+      badgeNumber: true,
+      specialization: true,
+      isAvailable: true,
+      locationConsentGranted: true,
+      maxActiveTasks: true,
+      completedTasksCount: true,
+      avgCompletionHours: true,
+    },
+  },
+};
 
-async function issueSessionForUser(user, req, res) {
+function parseDeviceSummary(userAgent = '') {
+  const ua = String(userAgent || '').toLowerCase();
+  if (!ua) return 'Unknown Client';
+  if (ua.includes('mobile') || ua.includes('android') || ua.includes('iphone')) return 'Mobile Browser';
+  if (ua.includes('curl') || ua.includes('supertest') || ua.includes('postman')) return 'API Client';
+  if (ua.includes('chrome')) return 'Desktop Chrome';
+  if (ua.includes('firefox')) return 'Desktop Firefox';
+  if (ua.includes('safari')) return 'Desktop Safari';
+  return 'Web Browser';
+}
+
+async function issueSessionForUser(user, req, res, { mfaVerified = false } = {}) {
   const tokenId = crypto.randomUUID();
   const familyId = crypto.randomUUID();
-  const refreshToken = signRefreshToken({ userId: user.id, tokenId, familyId });
-  const accessToken = signAccessToken(user);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+  const userAgent = req.get('user-agent')?.slice(0, 300) || null;
+  const ipAddress = req.ip || null;
+
+  const refreshToken = signRefreshToken({ userId: user.id, tokenId, familyId, sessionId });
+  const accessToken = signAccessToken(user, sessionId);
   const csrfToken = signCsrfToken();
 
-  await prisma.refreshToken.create({
-    data: {
-      id: tokenId,
-      userId: user.id,
-      tokenHash: sha256(refreshToken),
-      familyId,
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-      userAgent: req.get('user-agent')?.slice(0, 300) || null,
-      ipAddress: req.ip || null,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.session.create({
+      data: {
+        id: sessionId,
+        userId: user.id,
+        familyId,
+        deviceInfo: parseDeviceSummary(userAgent || ''),
+        userAgent,
+        ipAddress,
+        mfaVerified,
+        expiresAt,
+      },
+    });
+
+    await tx.refreshToken.create({
+      data: {
+        id: tokenId,
+        userId: user.id,
+        sessionId,
+        tokenHash: sha256(refreshToken),
+        familyId,
+        expiresAt,
+        userAgent,
+        ipAddress,
+      },
+    });
   });
 
   setAuthCookies(res, { accessToken, refreshToken, csrfToken });
-  return { csrfToken };
+  return { csrfToken, sessionId };
 }
 
 export async function getCsrfToken(req, res) {
@@ -67,7 +124,7 @@ export async function register(req, res, next) {
       throw forbidden('Public citizen registration is currently disabled by platform administrators');
     }
 
-    const { fullName, email, phone, password } = req.body;
+    const { fullName, email, phone, password, preferredLocale } = req.body;
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -75,6 +132,7 @@ export async function register(req, res, next) {
     }
 
     const passwordHash = await hashPassword(password);
+    const citizenRole = await prisma.role.findUnique({ where: { code: 'CITIZEN' } }).catch(() => null);
 
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
@@ -85,11 +143,11 @@ export async function register(req, res, next) {
           passwordHash,
           // Always force CITIZEN on public registration
           role: 'CITIZEN',
+          roleId: citizenRole?.id || null,
+          preferredLocale: preferredLocale || 'en',
           isActive: true,
         },
-        include: {
-          department: { select: { id: true, name: true, slug: true } },
-        },
+        include: USER_SESSION_INCLUDE,
       });
 
       await recordAuditLog(tx, {
@@ -106,7 +164,7 @@ export async function register(req, res, next) {
 
     const { csrfToken } = await issueSessionForUser(user, req, res);
     return sendSuccess(res, 201, 'Registration successful', {
-      user: sanitizeUser(user),
+      user: sanitizeUser(user, getPermissionsForRole(user.role)),
       csrfToken,
     });
   } catch (err) {
@@ -116,20 +174,31 @@ export async function register(req, res, next) {
 
 export async function login(req, res, next) {
   try {
-    const { email, password } = req.body;
+    const { email, password, totpCode } = req.body;
 
     const user = await prisma.user.findUnique({
       where: { email },
-      include: {
-        department: { select: { id: true, name: true, slug: true } },
-      },
+      include: USER_SESSION_INCLUDE,
     });
 
     if (!user) {
+      await recordSecurityEvent(prisma, {
+        eventType: 'LOGIN_FAILED_UNKNOWN_ACCOUNT',
+        severity: 'LOW',
+        details: { email },
+        req,
+      });
       throw unauthorized('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
     if (user.lockedUntil && user.lockedUntil > new Date()) {
+      await recordSecurityEvent(prisma, {
+        userId: user.id,
+        eventType: 'LOGIN_ATTEMPT_WHILE_LOCKED',
+        severity: 'MEDIUM',
+        details: { email: user.email },
+        req,
+      });
       throw tooManyRequests('Account temporarily locked due to repeated failed login attempts. Try again later.', 'ACCOUNT_LOCKED');
     }
 
@@ -145,6 +214,14 @@ export async function login(req, res, next) {
             failedLoginAttempts: shouldLock ? 0 : nextAttempts,
             lockedUntil: shouldLock ? new Date(Date.now() + LOCKOUT_DURATION_MS) : null,
           },
+        });
+
+        await recordSecurityEvent(tx, {
+          userId: user.id,
+          eventType: shouldLock ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED',
+          severity: shouldLock ? 'HIGH' : 'LOW',
+          details: { email: user.email, attempt: nextAttempts },
+          req,
         });
 
         if (shouldLock) {
@@ -166,7 +243,39 @@ export async function login(req, res, next) {
     }
 
     if (!user.isActive) {
+      await recordSecurityEvent(prisma, {
+        userId: user.id,
+        eventType: 'LOGIN_DISABLED_ACCOUNT',
+        severity: 'MEDIUM',
+        details: { email: user.email },
+        req,
+      });
       throw unauthorized('Invalid email or password', 'ACCOUNT_INACTIVE');
+    }
+
+    // Check TOTP MFA if enabled on account
+    let mfaVerified = false;
+    if (user.mfaEnabled && user.mfaSecret) {
+      const secret = decryptSecret(user.mfaSecret);
+      if (!totpCode) {
+        const mfaChallengeToken = signMfaChallengeToken(user);
+        return sendSuccess(res, 200, 'Multi-factor authentication required', {
+          mfaRequired: true,
+          mfaChallengeToken,
+        });
+      }
+      const validTotp = secret ? verifyTotpCode(secret, totpCode) : false;
+      if (!validTotp) {
+        await recordSecurityEvent(prisma, {
+          userId: user.id,
+          eventType: 'MFA_VERIFICATION_FAILED',
+          severity: 'MEDIUM',
+          details: { email: user.email },
+          req,
+        });
+        throw unauthorized('Invalid multi-factor authentication code', 'INVALID_MFA_CODE');
+      }
+      mfaVerified = true;
     }
 
     const updatedUser = await prisma.user.update({
@@ -176,16 +285,223 @@ export async function login(req, res, next) {
         lockedUntil: null,
         lastLoginAt: new Date(),
       },
-      include: {
-        department: { select: { id: true, name: true, slug: true } },
+      include: USER_SESSION_INCLUDE,
+    });
+
+    const { csrfToken } = await issueSessionForUser(updatedUser, req, res, { mfaVerified });
+    const isPrivileged = ['ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER'].includes(updatedUser.role);
+    const mfaSetupRecommended = isPrivileged && env.REQUIRE_PRIVILEGED_MFA && !updatedUser.mfaEnabled;
+
+    return sendSuccess(res, 200, 'Signed in successfully', {
+      user: sanitizeUser(updatedUser, getPermissionsForRole(updatedUser.role)),
+      csrfToken,
+      mfaSetupRecommended,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function verifyMfaLogin(req, res, next) {
+  try {
+    const { mfaChallengeToken, code } = req.body;
+
+    let payload;
+    try {
+      payload = verifyMfaChallengeToken(mfaChallengeToken);
+    } catch {
+      throw unauthorized('MFA challenge expired. Please sign in again.', 'MFA_CHALLENGE_EXPIRED');
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      include: USER_SESSION_INCLUDE,
+    });
+
+    if (!user || !user.isActive || !user.mfaEnabled || !user.mfaSecret) {
+      throw unauthorized('Multi-factor authentication is not active for this account');
+    }
+
+    const secret = decryptSecret(user.mfaSecret);
+    let verified = secret ? verifyTotpCode(secret, code) : false;
+
+    // Allow single-use recovery backup code fallback
+    let remainingBackupCodes = Array.isArray(user.mfaBackupCodes) ? [...user.mfaBackupCodes] : [];
+    if (!verified && remainingBackupCodes.length > 0) {
+      const codeHash = sha256(code.trim().toUpperCase());
+      const matchIdx = remainingBackupCodes.indexOf(codeHash);
+      if (matchIdx !== -1) {
+        verified = true;
+        remainingBackupCodes.splice(matchIdx, 1);
+      }
+    }
+
+    if (!verified) {
+      await recordSecurityEvent(prisma, {
+        userId: user.id,
+        eventType: 'MFA_VERIFICATION_FAILED',
+        severity: 'MEDIUM',
+        details: { email: user.email },
+        req,
+      });
+      throw unauthorized('Invalid verification code', 'INVALID_MFA_CODE');
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: new Date(),
+        mfaBackupCodes: remainingBackupCodes,
+      },
+      include: USER_SESSION_INCLUDE,
+    });
+
+    await recordAuditLog(prisma, {
+      actorId: updatedUser.id,
+      action: 'MFA_LOGIN_VERIFIED',
+      entityType: 'User',
+      entityId: updatedUser.id,
+      req,
+    });
+
+    const { csrfToken } = await issueSessionForUser(updatedUser, req, res, { mfaVerified: true });
+    return sendSuccess(res, 200, 'Signed in successfully', {
+      user: sanitizeUser(updatedUser, getPermissionsForRole(updatedUser.role)),
+      csrfToken,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function setupMfa(req, res, next) {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) throw unauthorized('User not found');
+
+    const secret = generateBase32Secret(20);
+    const otpauthUrl = buildOtpAuthUri({ email: user.email, secret, issuer: 'InfraWatch AI' });
+    const qrDataUrl = await QRCode.toDataURL(otpauthUrl, { width: 220, margin: 1 });
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        mfaSecret: encryptSecret(secret),
       },
     });
 
-    const { csrfToken } = await issueSessionForUser(updatedUser, req, res);
-    return sendSuccess(res, 200, 'Signed in successfully', {
-      user: sanitizeUser(updatedUser),
-      csrfToken,
+    return sendSuccess(res, 200, 'MFA setup initialized. Scan QR code and verify with a 6-digit code.', {
+      secret,
+      otpauthUrl,
+      qrDataUrl,
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function enableMfa(req, res, next) {
+  try {
+    const { code } = req.body;
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user || !user.mfaSecret) {
+      throw badRequest('MFA setup has not been initialized yet', null, 'MFA_NOT_INITIALIZED');
+    }
+
+    const secret = decryptSecret(user.mfaSecret);
+    if (!secret || !verifyTotpCode(secret, code)) {
+      throw badRequest('Invalid 6-digit verification code', null, 'INVALID_MFA_CODE');
+    }
+
+    const backupCodes = Array.from({ length: 6 }, () =>
+      crypto.randomBytes(4).toString('hex').toUpperCase()
+    );
+    const hashedCodes = backupCodes.map((c) => sha256(c));
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          mfaEnabled: true,
+          mfaVerifiedAt: new Date(),
+          mfaBackupCodes: hashedCodes,
+        },
+      });
+
+      await recordAuditLog(tx, {
+        actorId: user.id,
+        action: 'MFA_ENABLED',
+        entityType: 'User',
+        entityId: user.id,
+        req,
+      });
+
+      await recordSecurityEvent(tx, {
+        userId: user.id,
+        eventType: 'MFA_ENABLED',
+        severity: 'INFO',
+        req,
+      });
+    });
+
+    return sendSuccess(res, 200, 'Multi-factor authentication enabled successfully', {
+      mfaEnabled: true,
+      backupCodes,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function disableMfa(req, res, next) {
+  try {
+    const { currentPassword, code } = req.body;
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) throw unauthorized('User not found');
+
+    const matches = await verifyPassword(user.passwordHash, currentPassword);
+    if (!matches) {
+      throw badRequest('Current password is incorrect', null, 'INVALID_CURRENT_PASSWORD');
+    }
+
+    const secret = user.mfaSecret ? decryptSecret(user.mfaSecret) : null;
+    const validTotp = secret ? verifyTotpCode(secret, code) : false;
+    const backupHashes = Array.isArray(user.mfaBackupCodes) ? user.mfaBackupCodes : [];
+    const validBackup = backupHashes.includes(sha256(code.trim().toUpperCase()));
+
+    if (!validTotp && !validBackup) {
+      throw badRequest('Invalid authenticator or backup code', null, 'INVALID_MFA_CODE');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          mfaEnabled: false,
+          mfaSecret: null,
+          mfaBackupCodes: null,
+        },
+      });
+
+      await recordAuditLog(tx, {
+        actorId: user.id,
+        action: 'MFA_DISABLED',
+        entityType: 'User',
+        entityId: user.id,
+        req,
+      });
+
+      await recordSecurityEvent(tx, {
+        userId: user.id,
+        eventType: 'MFA_DISABLED',
+        severity: 'MEDIUM',
+        req,
+      });
+    });
+
+    return sendSuccess(res, 200, 'Multi-factor authentication disabled', { mfaEnabled: false });
   } catch (err) {
     return next(err);
   }
@@ -210,18 +526,20 @@ export async function refresh(req, res, next) {
     const storedToken = await prisma.refreshToken.findUnique({
       where: { tokenHash },
       include: {
+        session: true,
         user: {
-          include: {
-            department: { select: { id: true, name: true, slug: true } },
-          },
+          include: USER_SESSION_INCLUDE,
         },
       },
     });
 
     if (!storedToken) {
-      // Unknown token with valid signature: revoke entire family defensively
       if (payload.fam) {
         await prisma.refreshToken.updateMany({
+          where: { familyId: payload.fam, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        await prisma.session.updateMany({
           where: { familyId: payload.fam, revokedAt: null },
           data: { revokedAt: new Date() },
         });
@@ -231,11 +549,23 @@ export async function refresh(req, res, next) {
     }
 
     // Refresh-token reuse detection
-    if (storedToken.revokedAt !== null) {
+    if (storedToken.revokedAt !== null || (storedToken.session && storedToken.session.revokedAt !== null)) {
       await prisma.$transaction(async (tx) => {
         await tx.refreshToken.updateMany({
           where: { familyId: storedToken.familyId, revokedAt: null },
           data: { revokedAt: new Date() },
+        });
+        await tx.session.updateMany({
+          where: { familyId: storedToken.familyId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+
+        await recordSecurityEvent(tx, {
+          userId: storedToken.userId,
+          eventType: 'REFRESH_TOKEN_REUSE_DETECTED',
+          severity: 'CRITICAL',
+          details: { familyId: storedToken.familyId },
+          req,
         });
 
         await recordAuditLog(tx, {
@@ -265,12 +595,14 @@ export async function refresh(req, res, next) {
     }
 
     const newTokenId = crypto.randomUUID();
+    const sessionId = storedToken.sessionId || payload.sid || null;
     const newRefreshToken = signRefreshToken({
       userId: storedToken.userId,
       tokenId: newTokenId,
       familyId: storedToken.familyId,
+      sessionId,
     });
-    const newAccessToken = signAccessToken(storedToken.user);
+    const newAccessToken = signAccessToken(storedToken.user, sessionId);
     const csrfToken = signCsrfToken();
 
     await prisma.$transaction(async (tx) => {
@@ -278,6 +610,7 @@ export async function refresh(req, res, next) {
         data: {
           id: newTokenId,
           userId: storedToken.userId,
+          sessionId,
           tokenHash: sha256(newRefreshToken),
           familyId: storedToken.familyId,
           expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
@@ -293,6 +626,13 @@ export async function refresh(req, res, next) {
           replacedByTokenId: newTokenId,
         },
       });
+
+      if (sessionId) {
+        await tx.session.update({
+          where: { id: sessionId },
+          data: { lastActiveAt: new Date() },
+        }).catch(() => {});
+      }
     });
 
     setAuthCookies(res, {
@@ -302,7 +642,7 @@ export async function refresh(req, res, next) {
     });
 
     return sendSuccess(res, 200, 'Session refreshed', {
-      user: sanitizeUser(storedToken.user),
+      user: sanitizeUser(storedToken.user, getPermissionsForRole(storedToken.user.role)),
       csrfToken,
     });
   } catch (err) {
@@ -317,9 +657,15 @@ export async function logout(req, res, next) {
       const tokenHash = sha256(rawRefreshToken);
       const tokenRecord = await prisma.refreshToken.findUnique({ where: { tokenHash } });
       if (tokenRecord) {
-        await prisma.refreshToken.updateMany({
-          where: { familyId: tokenRecord.familyId, revokedAt: null },
-          data: { revokedAt: new Date() },
+        await prisma.$transaction(async (tx) => {
+          await tx.refreshToken.updateMany({
+            where: { familyId: tokenRecord.familyId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          await tx.session.updateMany({
+            where: { familyId: tokenRecord.familyId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
         });
       }
     }
@@ -336,9 +682,77 @@ export async function getMe(req, res) {
   const csrfToken = existingCsrf && existingCsrf.includes('.') ? existingCsrf : signCsrfToken();
   setCsrfCookie(res, csrfToken);
   return sendSuccess(res, 200, 'Authenticated user retrieved', {
-    user: sanitizeUser(req.user),
+    user: sanitizeUser(req.user, req.userPermissions || getPermissionsForRole(req.user.role)),
     csrfToken,
   });
+}
+
+export async function listMySessions(req, res, next) {
+  try {
+    const sessions = await prisma.session.findMany({
+      where: {
+        userId: req.user.id,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { lastActiveAt: 'desc' },
+      select: {
+        id: true,
+        deviceInfo: true,
+        ipAddress: true,
+        mfaVerified: true,
+        lastActiveAt: true,
+        expiresAt: true,
+        createdAt: true,
+      },
+    });
+    return sendSuccess(res, 200, 'Active sessions retrieved', {
+      sessions: sessions.map((s) => ({
+        ...s,
+        isCurrent: s.id === req.sessionId,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function revokeMySession(req, res, next) {
+  try {
+    const { id } = req.params;
+    const session = await prisma.session.findFirst({
+      where: { id, userId: req.user.id, revokedAt: null },
+    });
+    if (!session) {
+      throw badRequest('Active session not found');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      });
+      await tx.refreshToken.updateMany({
+        where: { familyId: session.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAuditLog(tx, {
+        actorId: req.user.id,
+        action: 'SESSION_REVOKED_SELF',
+        entityType: 'Session',
+        entityId: session.id,
+        req,
+      });
+    });
+
+    if (session.id === req.sessionId) {
+      clearAuthCookies(res);
+    }
+
+    return sendSuccess(res, 200, 'Session revoked successfully');
+  } catch (err) {
+    return next(err);
+  }
 }
 
 export async function forgotPassword(req, res, next) {
@@ -422,8 +836,11 @@ export async function resetPassword(req, res, next) {
         data: { usedAt: new Date() },
       });
 
-      // Revoke all refresh tokens across devices upon password reset
       await tx.refreshToken.updateMany({
+        where: { userId: record.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await tx.session.updateMany({
         where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
@@ -474,6 +891,10 @@ export async function changePassword(req, res, next) {
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      await tx.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
 
       await recordAuditLog(tx, {
         actorId: user.id,
@@ -486,12 +907,12 @@ export async function changePassword(req, res, next) {
 
     const updatedUser = await prisma.user.findUnique({
       where: { id: user.id },
-      include: { department: { select: { id: true, name: true, slug: true } } },
+      include: USER_SESSION_INCLUDE,
     });
 
     const { csrfToken } = await issueSessionForUser(updatedUser, req, res);
     return sendSuccess(res, 200, 'Password updated successfully', {
-      user: sanitizeUser(updatedUser),
+      user: sanitizeUser(updatedUser, getPermissionsForRole(updatedUser.role)),
       csrfToken,
     });
   } catch (err) {

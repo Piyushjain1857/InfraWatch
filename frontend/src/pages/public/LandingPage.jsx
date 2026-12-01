@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  Bot,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   FileSearch,
+  Layers,
   Mail,
   MapPin,
   Phone,
@@ -15,77 +17,88 @@ import {
 } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useI18n } from '../../utils/i18n.jsx';
 import { CategoryIcon } from '../../components/CategoryIcon.jsx';
 import { formatDate, StatusBadge } from '../../components/StatusBadge.jsx';
 import { ErrorBanner, LoadingSkeleton } from '../../components/FeedbackStates.jsx';
+import { getHomeRouteForRole } from '../../components/ProtectedRoute.jsx';
 
 const HOW_IT_WORKS = [
   {
     step: '01',
-    title: 'Report the Issue',
-    desc: 'Submit a structured report with category, exact map coordinates, address, and up to 5 validated photographs.',
-    icon: MapPin,
+    title: 'Capture & AI Assist',
+    desc: 'Upload an infrastructure photo. Server-side Gemini multimodal analysis suggests category, severity, and risk while allowing full citizen review.',
+    icon: Bot,
   },
   {
     step: '02',
-    title: 'Verify & Dispatch',
-    desc: 'Authorities triage the priority level and assign the ticket to the responsible municipal engineering department.',
-    icon: ClipboardCheck,
+    title: 'PostGIS Duplicate Check',
+    desc: 'Nearby reports within configurable geographic distance are surfaced so residents can endorse existing issues or submit distinct reports.',
+    icon: MapPin,
   },
   {
     step: '03',
-    title: 'Field Resolution',
-    desc: 'Inspectors update progress milestones, publish official remarks, and upload resolution evidence photographs.',
+    title: 'Smart Priority & Field Dispatch',
+    desc: 'A transparent 0–100 priority score and SLA policy route work orders to mobile field crews with step-by-step verification.',
     icon: Wrench,
   },
   {
     step: '04',
-    title: 'Track & Rate',
-    desc: 'Citizens receive live notifications at every transition and submit resolution quality feedback after closure.',
+    title: 'Before/After Verification',
+    desc: 'Supervisors review before-and-after repair evidence before closing complaints, and citizens confirm satisfaction.',
     icon: CheckCircle2,
   },
 ];
 
-const BENEFITS = [
+const CAPABILITIES = [
   {
-    title: 'Geospatial Precision',
-    desc: 'Every report captures verified latitude and longitude so field crews locate defects without guesswork.',
+    title: 'AI Infrastructure Damage Detection',
+    desc: 'Multimodal image analysis detects potholes, road cracks, streetlight outages, drainage blockages, and structural wear with human-in-the-loop safety gates.',
   },
   {
-    title: 'Immutable Audit Trail',
-    desc: 'Every status update, priority escalation, and department assignment is permanently timestamped and attributed.',
+    title: 'PostGIS Geospatial Intelligence',
+    desc: 'Radius queries, ward boundaries, cluster heatmaps, and infrastructure asset layers identify recurring geographic hotspots.',
   },
   {
-    title: 'Real-Time Transparency',
-    desc: 'Public tracking IDs and live aggregate metrics keep neighborhoods informed while protecting citizen privacy.',
+    title: 'SLA & Automated Escalation',
+    desc: 'Configurable resolution targets per priority and category trigger BullMQ/Redis deadline monitoring and escalation alerts.',
   },
   {
-    title: 'Department Accountability',
-    desc: 'Workload and resolution-time analytics highlight bottlenecks across Road, Water, Electricity, and Sanitation teams.',
+    title: 'Asset Registry & QR Reporting',
+    desc: 'Registered municipal assets carry unique QR tags that open direct public issue reporting pages linked to maintenance history.',
+  },
+  {
+    title: 'Six-Role Operational Governance',
+    desc: 'Dedicated portals and permissions for Citizens, Field Workers, Department Managers, Admins, Auditors, and Super Admins.',
+  },
+  {
+    title: 'PWA Offline Drafts & Multilingual',
+    desc: 'Installable Progressive Web App with IndexedDB offline complaint drafts, English/Hindi interface switching, and WCAG 2.2 AA design.',
   },
 ];
 
 const FAQS = [
   {
-    q: 'How do I report an infrastructure issue?',
-    a: 'Create a free citizen account (or sign in), open "Report an Issue", select a category, pin the exact location on the map, attach up to 5 JPEG/PNG/WebP photos, and submit. You will immediately receive a unique tracking ID such as INF-2026-000001.',
+    q: 'How does InfraWatch AI analyze infrastructure photos?',
+    a: 'When you upload a photograph while reporting an issue, our backend sends the sanitized image to the Google Gemini API to suggest category, severity, risk notes, and title. You can freely edit every field, and human staff review all critical safety classifications.',
   },
   {
-    q: 'Can I track a complaint without signing in?',
-    a: 'Yes. Visit the Track Complaint page and enter your tracking ID to view anonymized status updates, assigned department, and public official remarks.',
+    q: 'Can AI automatically close repairs or certify structural safety?',
+    a: 'No. InfraWatch AI only provides advisory estimates and visual comparisons. Authorized human supervisors must review evidence and verify every repair before final resolution.',
   },
   {
-    q: 'Is my personal information visible on public pages?',
-    a: 'No. Public statistics, recently resolved showcase cards, and the public issue map strip all personal citizen identifiers (names, emails, phone numbers, and exact residential street addresses).',
+    q: 'How does duplicate detection protect civic operations?',
+    a: 'PostGIS spatial queries inspect nearby complaints of similar category and description. If a match exists, you can support the existing ticket (+1) and add photos instead of duplicating municipal dispatch.',
   },
   {
-    q: 'What photo formats and sizes are accepted?',
-    a: 'InfraWatch accepts up to 5 photographs per complaint in JPEG, PNG, or WebP format (maximum 5 MB each). All uploaded photos are signature-verified and stripped of metadata on the server.',
+    q: 'Is my personal information visible on public transparency pages?',
+    a: 'No. Public maps generalize coordinates and public tracking endpoints omit citizen names, emails, phone numbers, and exact street addresses.',
   },
 ];
 
 export function LandingPage() {
   const { user } = useAuth();
+  const { t } = useI18n();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -110,7 +123,7 @@ export function LandingPage() {
   const reportHref = user
     ? user.role === 'CITIZEN'
       ? '/citizen/report'
-      : '/admin/complaints'
+      : getHomeRouteForRole(user.role)
     : '/register';
 
   const stats = data?.stats || {
@@ -132,59 +145,96 @@ export function LandingPage() {
         style={{
           backgroundColor: 'var(--color-surface)',
           borderBlockEnd: '1px solid var(--color-border)',
-          paddingBlock: 'clamp(2.5rem, 6vw, 4.75rem)',
+          paddingBlock: 'clamp(2.5rem, 6vw, 4.5rem)',
         }}
       >
         <div className="iw-container">
-          <div style={{ maxWidth: '760px' }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.25rem 0.75rem',
-                borderRadius: 'var(--radius-sm)',
-                backgroundColor: 'var(--color-accent-soft)',
-                color: 'var(--color-accent-hover)',
-                border: '1px solid #99f6e4',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                marginBottom: '1.25rem',
-              }}
-            >
-              <ShieldCheck size={15} aria-hidden="true" />
-              <span>Civic Infrastructure Monitoring Platform</span>
+          <div className="iw-grid-2" style={{ alignItems: 'center', gap: '2rem' }}>
+            <div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.25rem 0.75rem',
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'var(--color-accent-soft)',
+                  color: 'var(--color-accent)',
+                  border: '1px solid var(--color-border-strong)',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  marginBottom: '1.125rem',
+                }}
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>{t('heroBadge')}</span>
+              </div>
+
+              <h1 style={{ marginBottom: '0.875rem', color: 'var(--color-primary)' }}>
+                {t('heroHeadline')}
+              </h1>
+              <p
+                style={{
+                  fontSize: '1.03rem',
+                  color: 'var(--color-text-secondary)',
+                  marginBottom: '1.75rem',
+                  maxWidth: '600px',
+                }}
+              >
+                {t('heroSub')}
+              </p>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <Link to={reportHref} className="iw-btn iw-btn--primary">
+                  <span>{t('ctaReport')}</span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+                <Link to="/track" className="iw-btn iw-btn--secondary">
+                  <FileSearch size={17} aria-hidden="true" />
+                  <span>Track Your Complaint</span>
+                </Link>
+                <Link to="/transparency" className="iw-btn iw-btn--ghost">
+                  <Layers size={17} aria-hidden="true" />
+                  <span>{t('ctaTransparency')}</span>
+                </Link>
+              </div>
             </div>
 
-            <h1 style={{ marginBottom: '1rem', color: 'var(--color-primary)' }}>
-              Report. Monitor. Resolve.
-            </h1>
-            <p
-              style={{
-                fontSize: '1.0625rem',
-                color: 'var(--color-text-secondary)',
-                marginBottom: '1.75rem',
-                maxWidth: '640px',
-              }}
-            >
-              InfraWatch connects residents directly with municipal engineering departments. Submit verified reports with
-              geotagged locations and photographs, monitor real-time dispatch, and verify resolution progress.
-            </p>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.875rem' }}>
-              <Link to={reportHref} className="iw-btn iw-btn--primary">
-                <span>Report an Issue</span>
-                <ArrowRight size={17} aria-hidden="true" />
-              </Link>
-              <Link to="/track" className="iw-btn iw-btn--secondary">
-                <FileSearch size={17} aria-hidden="true" />
-                <span>Track Your Complaint</span>
-              </Link>
-              <Link to="/issues-map" className="iw-btn iw-btn--ghost">
-                <MapPin size={17} aria-hidden="true" />
-                <span>Explore Public Issue Map</span>
-              </Link>
-            </div>
+            {/* Interactive City Infrastructure Overview Panel */}
+            <aside className="iw-card" aria-label="City infrastructure snapshot" style={{ background: 'var(--color-bg)' }}>
+              <div className="iw-card-header" style={{ marginBottom: '0.875rem' }}>
+                <div>
+                  <div className="iw-mono" style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-accent)' }}>
+                    LIVE TELEMETRY
+                  </div>
+                  <h2 style={{ fontSize: '1.0625rem' }}>Municipal Operations Snapshot</h2>
+                </div>
+                <Link to="/issues-map" className="iw-btn iw-btn--secondary iw-btn--sm">
+                  <MapPin size={14} aria-hidden="true" />
+                  <span>Open Map</span>
+                </Link>
+              </div>
+              <div className="iw-grid-2" style={{ gap: '0.75rem' }}>
+                <div className="iw-card" style={{ padding: '0.875rem' }}>
+                  <div className="iw-kpi-label">Active Departments</div>
+                  <div className="iw-kpi-value">{stats.activeDepartmentsCount}</div>
+                </div>
+                <div className="iw-card" style={{ padding: '0.875rem' }}>
+                  <div className="iw-kpi-label">Resolution Rate</div>
+                  <div className="iw-kpi-value" style={{ color: 'var(--status-resolved-fg)' }}>
+                    {stats.resolutionRate}%
+                  </div>
+                </div>
+                <div className="iw-card" style={{ padding: '0.875rem' }}>
+                  <div className="iw-kpi-label">In Progress</div>
+                  <div className="iw-kpi-value">{stats.inProgressComplaints}</div>
+                </div>
+                <div className="iw-card" style={{ padding: '0.875rem' }}>
+                  <div className="iw-kpi-label">Avg Resolution</div>
+                  <div className="iw-kpi-value">{stats.avgResolutionHours}h</div>
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
       </section>
@@ -194,7 +244,7 @@ export function LandingPage() {
         <div className="iw-container">
           <div style={{ marginBottom: '1.5rem' }}>
             <h2 id="stats-heading">Live Platform Metrics</h2>
-            <p className="iw-muted">Real-time aggregate figures queried directly from the municipal database.</p>
+            <p className="iw-muted">Actual aggregate figures queried directly from PostgreSQL without fabricated counters.</p>
           </div>
 
           {error && <ErrorBanner message={error} onRetry={loadStats} />}
@@ -214,19 +264,19 @@ export function LandingPage() {
                 <div>
                   <div className="iw-kpi-label">Pending Review</div>
                   <div className="iw-kpi-value">{stats.pendingComplaints}</div>
-                  <div className="iw-kpi-sub">Awaiting departmental triage</div>
+                  <div className="iw-kpi-sub">Submitted, under review, or verified</div>
                 </div>
               </div>
               <div className="iw-kpi-card">
                 <div>
-                  <div className="iw-kpi-label">In Progress</div>
+                  <div className="iw-kpi-label">Active Field Work</div>
                   <div className="iw-kpi-value">{stats.inProgressComplaints}</div>
-                  <div className="iw-kpi-sub">Dispatched to field crews</div>
+                  <div className="iw-kpi-sub">Assigned & repair in progress</div>
                 </div>
               </div>
               <div className="iw-kpi-card">
                 <div>
-                  <div className="iw-kpi-label">Issues Resolved</div>
+                  <div className="iw-kpi-label">Verified Resolutions</div>
                   <div className="iw-kpi-value" style={{ color: 'var(--status-resolved-fg)' }}>
                     {stats.resolvedComplaints}
                   </div>
@@ -240,20 +290,54 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Infrastructure Categories */}
+      {/* How InfraWatch AI Works */}
       <section
         style={{
           paddingBlock: '3rem',
           backgroundColor: 'var(--color-surface)',
           borderBlock: '1px solid var(--color-border)',
         }}
-        aria-labelledby="categories-heading"
+        aria-labelledby="how-heading"
       >
+        <div className="iw-container">
+          <div style={{ marginBottom: '1.5rem' }}>
+            <h2 id="how-heading">How InfraWatch AI Works</h2>
+            <p className="iw-muted">End-to-end intelligence from citizen photo capture to verified field completion.</p>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {HOW_IT_WORKS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.step} className="iw-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <span className="iw-mono" style={{ fontWeight: 700, color: 'var(--color-accent)' }}>
+                      STEP {item.step}
+                    </span>
+                    <Icon size={18} color="var(--color-primary)" aria-hidden="true" />
+                  </div>
+                  <h3 style={{ marginBottom: '0.375rem' }}>{item.title}</h3>
+                  <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>{item.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Infrastructure Categories */}
+      <section style={{ paddingBlock: '3rem' }} aria-labelledby="categories-heading">
         <div className="iw-container">
           <div style={{ marginBottom: '1.5rem' }}>
             <h2 id="categories-heading">Infrastructure Categories</h2>
             <p className="iw-muted">
-              Select the matching municipal category when filing a report for automatic triage routing.
+              Supported municipal asset and defect classifications mapped to specialized departments.
             </p>
           </div>
 
@@ -300,41 +384,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* How the Platform Works */}
-      <section style={{ paddingBlock: '3rem' }} aria-labelledby="how-heading">
-        <div className="iw-container">
-          <div style={{ marginBottom: '1.5rem' }}>
-            <h2 id="how-heading">How InfraWatch Works</h2>
-            <p className="iw-muted">A structured workflow from citizen observation to verified municipal repair.</p>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-              gap: '1rem',
-            }}
-          >
-            {HOW_IT_WORKS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div key={item.step} className="iw-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                    <span className="iw-mono" style={{ fontWeight: 700, color: 'var(--color-accent)' }}>
-                      STEP {item.step}
-                    </span>
-                    <Icon size={18} color="var(--color-primary)" aria-hidden="true" />
-                  </div>
-                  <h3 style={{ marginBottom: '0.375rem' }}>{item.title}</h3>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>{item.desc}</p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* Recently Resolved Issues (Anonymized) */}
+      {/* Recently Resolved Issues */}
       <section
         style={{
           paddingBlock: '3rem',
@@ -346,11 +396,11 @@ export function LandingPage() {
         <div className="iw-container">
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
             <div>
-              <h2 id="resolved-heading">Recently Resolved Issues</h2>
-              <p className="iw-muted">Verified completions published with all personal citizen details removed.</p>
+              <h2 id="resolved-heading">Verified Repair Showcases</h2>
+              <p className="iw-muted">Anonymized recent resolutions with citizen personal details stripped.</p>
             </div>
-            <Link to="/track" className="iw-btn iw-btn--secondary iw-btn--sm">
-              Track Specific ID
+            <Link to="/transparency" className="iw-btn iw-btn--secondary iw-btn--sm">
+              Open Transparency Portal
             </Link>
           </div>
 
@@ -359,7 +409,7 @@ export function LandingPage() {
           ) : !data?.recentResolved?.length ? (
             <div className="iw-card">
               <p className="iw-muted">
-                No resolved complaints have been logged yet. Submit an issue or track active progress to see completed resolutions here.
+                No verified resolutions logged yet. Submit a report or run the development demo seed to showcase completed workflows.
               </p>
             </div>
           ) : (
@@ -396,18 +446,18 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Platform Benefits */}
-      <section style={{ paddingBlock: '3rem' }} aria-labelledby="benefits-heading">
+      {/* Platform Capabilities */}
+      <section style={{ paddingBlock: '3rem' }} aria-labelledby="cap-heading">
         <div className="iw-container">
           <div style={{ marginBottom: '1.5rem' }}>
-            <h2 id="benefits-heading">Why Cities Choose InfraWatch</h2>
-            <p className="iw-muted">Built for operational accountability, security, and civic trust.</p>
+            <h2 id="cap-heading">Platform Capabilities</h2>
+            <p className="iw-muted">Architected for reliability, defense-in-depth security, and civic accountability.</p>
           </div>
-          <div className="iw-grid-2">
-            {BENEFITS.map((b) => (
+          <div className="iw-grid-3">
+            {CAPABILITIES.map((b) => (
               <div key={b.title} className="iw-card">
-                <h3 style={{ marginBottom: '0.375rem', color: 'var(--color-primary)' }}>{b.title}</h3>
-                <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem' }}>{b.desc}</p>
+                <h3 style={{ marginBottom: '0.375rem', color: 'var(--color-primary)', fontSize: '1rem' }}>{b.title}</h3>
+                <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>{b.desc}</p>
               </div>
             ))}
           </div>
@@ -429,11 +479,7 @@ export function LandingPage() {
           </h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             {FAQS.map((faq) => (
-              <details
-                key={faq.q}
-                className="iw-card"
-                style={{ padding: '1rem 1.25rem' }}
-              >
+              <details key={faq.q} className="iw-card" style={{ padding: '1rem 1.25rem' }}>
                 <summary style={{ fontWeight: 600, cursor: 'pointer', listStylePosition: 'inside' }}>
                   {faq.q}
                 </summary>
@@ -451,9 +497,9 @@ export function LandingPage() {
         <div className="iw-container">
           <div className="iw-card" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1.5rem' }}>
             <div style={{ maxWidth: '520px' }}>
-              <h2 id="contact-heading" style={{ marginBottom: '0.5rem' }}>Civic Support Desk</h2>
+              <h2 id="contact-heading" style={{ marginBottom: '0.5rem' }}>Civic Operations Desk</h2>
               <p className="iw-muted">
-                Need assistance with an urgent municipal hazard or platform inquiry? Reach the civic coordination desk directly.
+                Need assistance with an urgent hazard or municipal onboarding? Contact the InfraWatch coordination team directly.
               </p>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem' }}>

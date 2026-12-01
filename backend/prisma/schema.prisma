@@ -9,14 +9,32 @@ datasource db {
 
 enum UserRole {
   CITIZEN
+  FIELD_WORKER
+  DEPARTMENT_MANAGER
   ADMIN
   SUPER_ADMIN
+  AUDITOR
 }
 
 enum ComplaintStatus {
   PENDING
   IN_PROGRESS
   RESOLVED
+}
+
+enum ComplaintLifecycleStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  VERIFIED
+  ASSIGNED
+  IN_PROGRESS
+  REPAIR_COMPLETED
+  QUALITY_VERIFICATION
+  RESOLVED
+  REOPENED
+  DUPLICATE
+  REJECTED
+  CANCELLED
 }
 
 enum ComplaintPriority {
@@ -28,12 +46,16 @@ enum ComplaintPriority {
 
 enum ImageType {
   CITIZEN_EVIDENCE
+  PROGRESS_EVIDENCE
   RESOLUTION_EVIDENCE
+  SUPPORT_EVIDENCE
+  VERIFICATION_EVIDENCE
 }
 
 enum StorageProvider {
   LOCAL
   S3
+  R2
 }
 
 enum NotificationType {
@@ -42,9 +64,128 @@ enum NotificationType {
   DEPARTMENT_ASSIGNED
   REMARK_ADDED
   COMPLAINT_RESOLVED
+  COMPLAINT_REOPENED
+  COMPLAINT_SUPPORTED
   CRITICAL_ALERT
   ADMIN_NEW_COMPLAINT
+  WORK_ORDER_ASSIGNED
+  WORK_ORDER_UPDATED
+  SLA_WARNING
+  SLA_BREACHED
+  DUPLICATE_DETECTED
+  REPAIR_VERIFICATION_READY
+  SECURITY_ALERT
   SYSTEM
+}
+
+enum DuplicateReviewStatus {
+  PENDING_REVIEW
+  CONFIRMED_DUPLICATE
+  DISMISSED
+}
+
+enum WorkOrderStatus {
+  ASSIGNED
+  ACCEPTED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  VERIFIED
+  REJECTED
+}
+
+enum AssetCategory {
+  ROAD
+  STREETLIGHT
+  DRAINAGE
+  TRAFFIC_SIGNAL
+  PUBLIC_PARK
+  WATER_PIPELINE
+  PUBLIC_BUILDING
+  FOOTPATH
+  SANITATION_FACILITY
+}
+
+enum AssetCondition {
+  GOOD
+  FAIR
+  POOR
+  CRITICAL
+  DECOMMISSIONED
+}
+
+enum MaintenanceType {
+  ROUTINE
+  CORRECTIVE
+  PREVENTIVE
+  EMERGENCY
+}
+
+enum AIAnalysisType {
+  DAMAGE_DETECTION
+  REPAIR_VERIFICATION
+  PRIORITY_EXPLANATION
+  TRANSLATION
+  PREDICTIVE_SUMMARY
+}
+
+enum AIReviewStatus {
+  PENDING_REVIEW
+  APPROVED
+  MODIFIED
+  REJECTED
+}
+
+enum AIUsageStatus {
+  SUCCESS
+  FALLBACK
+  FAILED
+  RATE_LIMITED
+}
+
+enum SecuritySeverity {
+  INFO
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        UserRole         @unique
+  name        String           @unique @db.VarChar(80)
+  description String?          @db.VarChar(400)
+  isSystem    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  users       User[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(100)
+  name        String           @db.VarChar(120)
+  description String?          @db.VarChar(400)
+  module      String           @db.VarChar(60)
+  createdAt   DateTime         @default(now())
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  id           String   @id @default(uuid()) @db.Uuid
+  roleId       String   @db.Uuid
+  permissionId String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
 }
 
 model User {
@@ -54,28 +195,55 @@ model User {
   phone               String?   @db.VarChar(30)
   passwordHash        String    @db.VarChar(255)
   role                UserRole  @default(CITIZEN)
+  roleId              String?   @db.Uuid
   isActive            Boolean   @default(true)
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   lastLoginAt         DateTime?
   departmentId        String?   @db.Uuid
+  wardId              String?   @db.Uuid
+  preferredLocale     String    @default("en") @db.VarChar(10)
+  mfaEnabled          Boolean   @default(false)
+  mfaSecret           String?   @db.VarChar(255)
+  mfaBackupCodes      Json?
+  mfaVerifiedAt       DateTime?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  department          Department?              @relation("DepartmentStaff", fields: [departmentId], references: [id], onDelete: SetNull)
-  complaints          Complaint[]              @relation("CitizenComplaints")
-  uploadedImages      ComplaintImage[]
-  statusChanges       ComplaintStatusHistory[]
-  remarks             ComplaintRemark[]
-  notifications       Notification[]
-  feedbacks           Feedback[]
-  refreshTokens       RefreshToken[]
-  passwordResetTokens PasswordResetToken[]
-  auditLogs           AuditLog[]
-  updatedSettings     SystemSetting[]
+  roleRef                  Role?                    @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  department               Department?              @relation("DepartmentStaff", fields: [departmentId], references: [id], onDelete: SetNull)
+  ward                     Ward?                    @relation(fields: [wardId], references: [id], onDelete: SetNull)
+  fieldWorkerProfile       FieldWorkerProfile?
+  complaints               Complaint[]              @relation("CitizenComplaints")
+  verifiedComplaints       Complaint[]              @relation("ComplaintVerifier")
+  priorityOverrides        Complaint[]              @relation("PriorityOverrider")
+  uploadedImages           ComplaintImage[]
+  statusChanges            ComplaintStatusHistory[]
+  remarks                  ComplaintRemark[]
+  complaintSupports        ComplaintSupport[]
+  duplicateReviews         ComplaintDuplicate[]     @relation("DuplicateReviewer")
+  assignedWorkOrders       WorkOrder[]              @relation("WorkerAssignments")
+  createdWorkOrders        WorkOrder[]              @relation("WorkOrderAssigner")
+  verifiedWorkOrders       WorkOrder[]              @relation("WorkOrderVerifier")
+  workOrderActivities      WorkOrderActivity[]
+  assetInspections         AssetInspection[]
+  maintenanceRecords       MaintenanceRecord[]
+  aiReviews                AIAnalysis[]             @relation("AIReviewer")
+  aiConversations          AIConversation[]
+  aiUsageLogs              AIUsageLog[]
+  notifications            Notification[]
+  feedbacks                Feedback[]
+  sessions                 Session[]
+  refreshTokens            RefreshToken[]
+  passwordResetTokens      PasswordResetToken[]
+  auditLogs                AuditLog[]
+  securityEvents           SecurityEvent[]          @relation("SecuritySubject")
+  resolvedSecurityEvents   SecurityEvent[]          @relation("SecurityResolver")
+  updatedSettings          SystemSetting[]
 
   @@index([role, isActive])
   @@index([departmentId])
+  @@index([wardId])
   @@index([createdAt])
 }
 
@@ -83,31 +251,92 @@ model Department {
   id           String   @id @default(uuid()) @db.Uuid
   name         String   @unique @db.VarChar(120)
   slug         String   @unique @db.VarChar(120)
+  code         String?  @unique @db.VarChar(30)
   description  String?  @db.VarChar(500)
   contactEmail String?  @db.VarChar(255)
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  staff      User[]      @relation("DepartmentStaff")
-  complaints Complaint[]
+  staff       User[]                @relation("DepartmentStaff")
+  complaints  Complaint[]
+  categories  ComplaintCategory[]   @relation("CategoryDefaultDepartment")
+  zones       GeographicZone[]
+  workOrders  WorkOrder[]
+  assets      InfrastructureAsset[]
+  slaPolicies SLAPolicy[]
 
   @@index([isActive])
 }
 
-model ComplaintCategory {
-  id              String            @id @default(uuid()) @db.Uuid
-  name            String            @unique @db.VarChar(120)
-  slug            String            @unique @db.VarChar(120)
-  description     String?           @db.VarChar(500)
-  iconName        String            @default("AlertTriangle") @db.VarChar(60)
-  defaultPriority ComplaintPriority @default(MEDIUM)
-  isActive        Boolean           @default(true)
-  sortOrder       Int               @default(0)
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+model GeographicZone {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @unique @db.VarChar(120)
+  code            String   @unique @db.VarChar(40)
+  description     String?  @db.VarChar(500)
+  city            String   @db.VarChar(100)
+  state           String   @db.VarChar(100)
+  centerLat       Float
+  centerLng       Float
+  boundaryGeoJson Json?
+  departmentId    String?  @db.Uuid
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
+  department          Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  wards               Ward[]
+  complaints          Complaint[]
+  assets              InfrastructureAsset[]
+  fieldWorkerProfiles FieldWorkerProfile[]
+
+  @@index([city, isActive])
+  @@index([departmentId])
+}
+
+model Ward {
+  id              String   @id @default(uuid()) @db.Uuid
+  zoneId          String?  @db.Uuid
+  name            String   @db.VarChar(120)
+  code            String   @unique @db.VarChar(40)
+  wardNumber      Int?
+  city            String   @db.VarChar(100)
+  state           String   @db.VarChar(100)
+  centerLat       Float
+  centerLng       Float
+  radiusMeters    Int      @default(1500)
+  boundaryGeoJson Json?
+  population      Int?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  zone       GeographicZone?       @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  users      User[]
   complaints Complaint[]
+  assets     InfrastructureAsset[]
+
+  @@index([city, isActive])
+  @@index([zoneId])
+}
+
+model ComplaintCategory {
+  id                  String            @id @default(uuid()) @db.Uuid
+  name                String            @unique @db.VarChar(120)
+  slug                String            @unique @db.VarChar(120)
+  code                String?           @unique @db.VarChar(60)
+  description         String?           @db.VarChar(500)
+  iconName            String            @default("AlertTriangle") @db.VarChar(60)
+  defaultPriority     ComplaintPriority @default(MEDIUM)
+  defaultDepartmentId String?           @db.Uuid
+  isActive            Boolean           @default(true)
+  sortOrder           Int               @default(0)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  defaultDepartment Department? @relation("CategoryDefaultDepartment", fields: [defaultDepartmentId], references: [id], onDelete: SetNull)
+  complaints        Complaint[]
+  slaPolicies       SLAPolicy[]
 
   @@index([isActive, sortOrder])
 }
@@ -119,75 +348,139 @@ model TrackingSequence {
 }
 
 model Complaint {
-  id           String            @id @default(uuid()) @db.Uuid
-  trackingId   String            @unique @db.VarChar(32)
-  citizenId    String            @db.Uuid
-  categoryId   String            @db.Uuid
-  departmentId String?           @db.Uuid
-  title        String            @db.VarChar(160)
-  description  String            @db.Text
-  state        String            @db.VarChar(100)
-  city         String            @db.VarChar(100)
-  locality     String            @db.VarChar(150)
-  address      String            @db.VarChar(400)
-  landmark     String?           @db.VarChar(200)
-  postalCode   String?           @db.VarChar(20)
-  latitude     Float
-  longitude    Float
-  status       ComplaintStatus   @default(PENDING)
-  priority     ComplaintPriority @default(MEDIUM)
-  resolvedAt   DateTime?
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
+  id                     String                   @id @default(uuid()) @db.Uuid
+  trackingId             String                   @unique @db.VarChar(32)
+  citizenId              String                   @db.Uuid
+  categoryId             String                   @db.Uuid
+  departmentId           String?                  @db.Uuid
+  wardId                 String?                  @db.Uuid
+  zoneId                 String?                  @db.Uuid
+  assetId                String?                  @db.Uuid
+  slaPolicyId            String?                  @db.Uuid
+  title                  String                   @db.VarChar(160)
+  description            String                   @db.Text
+  originalLanguage       String                   @default("en") @db.VarChar(10)
+  translatedTitle        String?                  @db.VarChar(200)
+  translatedDescription  String?                  @db.Text
+  state                  String                   @db.VarChar(100)
+  city                   String                   @db.VarChar(100)
+  locality               String                   @db.VarChar(150)
+  address                String                   @db.VarChar(400)
+  landmark               String?                  @db.VarChar(200)
+  postalCode             String?                  @db.VarChar(20)
+  latitude               Float
+  longitude              Float
+  status                 ComplaintStatus          @default(PENDING)
+  lifecycleStatus        ComplaintLifecycleStatus @default(SUBMITTED)
+  priority               ComplaintPriority        @default(MEDIUM)
+  priorityScore          Int                      @default(40)
+  priorityFactors        Json?
+  aiRecommendedPriority  ComplaintPriority?
+  priorityOverriddenById String?                  @db.Uuid
+  priorityOverrideReason String?                  @db.VarChar(500)
+  supportCount           Int                      @default(0)
+  slaDueAt               DateTime?
+  slaBreachedAt          DateTime?
+  escalationLevel        Int                      @default(0)
+  verifiedAt             DateTime?
+  verifiedById           String?                  @db.Uuid
+  resolvedAt             DateTime?
+  isDemoData             Boolean                  @default(false)
+  deletedAt              DateTime?
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
 
-  citizen       User                     @relation("CitizenComplaints", fields: [citizenId], references: [id], onDelete: Restrict)
-  category      ComplaintCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  department    Department?              @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  images        ComplaintImage[]
-  statusHistory ComplaintStatusHistory[]
-  remarks       ComplaintRemark[]
-  notifications Notification[]
-  feedback      Feedback?
+  citizen            User                     @relation("CitizenComplaints", fields: [citizenId], references: [id], onDelete: Restrict)
+  verifiedBy         User?                    @relation("ComplaintVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  priorityOverrider  User?                    @relation("PriorityOverrider", fields: [priorityOverriddenById], references: [id], onDelete: SetNull)
+  category           ComplaintCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  department         Department?              @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  ward               Ward?                    @relation(fields: [wardId], references: [id], onDelete: SetNull)
+  zone               GeographicZone?          @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  asset              InfrastructureAsset?     @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  slaPolicy          SLAPolicy?               @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+  images             ComplaintImage[]
+  statusHistory      ComplaintStatusHistory[]
+  remarks            ComplaintRemark[]
+  supports           ComplaintSupport[]
+  duplicateSources   ComplaintDuplicate[]     @relation("DuplicateSource")
+  duplicateTargets   ComplaintDuplicate[]     @relation("DuplicateTarget")
+  workOrders         WorkOrder[]
+  slaEscalations     SLAEscalation[]
+  aiAnalyses         AIAnalysis[]
+  maintenanceRecords MaintenanceRecord[]
+  notifications      Notification[]
+  feedback           Feedback?
 
   @@index([citizenId, createdAt(sort: Desc)])
   @@index([status, priority, createdAt(sort: Desc)])
+  @@index([lifecycleStatus, priorityScore(sort: Desc)])
   @@index([categoryId, status])
   @@index([departmentId, status])
+  @@index([wardId, status])
+  @@index([assetId])
   @@index([city, status])
+  @@index([latitude, longitude])
+  @@index([slaDueAt, status])
   @@index([createdAt(sort: Desc)])
   @@index([resolvedAt])
+  @@index([isDemoData])
 }
 
 model ComplaintImage {
   id              String          @id @default(uuid()) @db.Uuid
   complaintId     String          @db.Uuid
   uploadedById    String          @db.Uuid
+  workOrderId     String?         @db.Uuid
   imageType       ImageType       @default(CITIZEN_EVIDENCE)
   storageKey      String          @unique @db.VarChar(255)
   mimeType        String          @db.VarChar(60)
   byteSize        Int
+  width           Int?
+  height          Int?
+  perceptualHash  String?         @db.VarChar(64)
   storageProvider StorageProvider @default(LOCAL)
   createdAt       DateTime        @default(now())
 
-  complaint  Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
-  uploadedBy User      @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  complaint  Complaint  @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  uploadedBy User       @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  workOrder  WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
 
   @@index([complaintId, imageType])
+  @@index([workOrderId])
 }
 
 model ComplaintStatusHistory {
-  id          String           @id @default(uuid()) @db.Uuid
-  complaintId String           @db.Uuid
-  changedById String           @db.Uuid
-  fromStatus  ComplaintStatus?
-  toStatus    ComplaintStatus
-  note        String?          @db.VarChar(1000)
-  createdAt   DateTime         @default(now())
+  id                  String                    @id @default(uuid()) @db.Uuid
+  complaintId         String                    @db.Uuid
+  changedById         String                    @db.Uuid
+  fromStatus          ComplaintStatus?
+  toStatus            ComplaintStatus
+  fromLifecycleStatus ComplaintLifecycleStatus?
+  toLifecycleStatus   ComplaintLifecycleStatus?
+  note                String?                   @db.VarChar(1000)
+  evidenceImageIds    Json?
+  createdAt           DateTime                  @default(now())
 
   complaint Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
   changedBy User      @relation(fields: [changedById], references: [id], onDelete: Restrict)
 
   @@index([complaintId, createdAt(sort: Asc)])
+}
+
+model ComplaintSupport {
+  id              String   @id @default(uuid()) @db.Uuid
+  complaintId     String   @db.Uuid
+  userId          String   @db.Uuid
+  comment         String?  @db.VarChar(500)
+  evidenceImageId String?  @db.Uuid
+  createdAt       DateTime @default(now())
+
+  complaint Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([complaintId, userId])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 model ComplaintRemark {
@@ -203,6 +496,271 @@ model ComplaintRemark {
   author    User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   @@index([complaintId, isPublic, createdAt(sort: Asc)])
+}
+
+model ComplaintDuplicate {
+  id                String                @id @default(uuid()) @db.Uuid
+  sourceComplaintId String                @db.Uuid
+  targetComplaintId String                @db.Uuid
+  similarityScore   Float
+  distanceMeters    Float?
+  reasons           Json
+  status            DuplicateReviewStatus @default(PENDING_REVIEW)
+  reviewedById      String?               @db.Uuid
+  reviewedAt        DateTime?
+  reviewNote        String?               @db.VarChar(500)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  sourceComplaint Complaint @relation("DuplicateSource", fields: [sourceComplaintId], references: [id], onDelete: Cascade)
+  targetComplaint Complaint @relation("DuplicateTarget", fields: [targetComplaintId], references: [id], onDelete: Cascade)
+  reviewedBy      User?     @relation("DuplicateReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([sourceComplaintId, targetComplaintId])
+  @@index([status, similarityScore(sort: Desc)])
+  @@index([targetComplaintId])
+}
+
+model FieldWorkerProfile {
+  id                     String    @id @default(uuid()) @db.Uuid
+  userId                 String    @unique @db.Uuid
+  badgeNumber            String    @unique @db.VarChar(40)
+  specialization         String?   @db.VarChar(120)
+  skills                 Json?
+  vehicleCode            String?   @db.VarChar(40)
+  zoneId                 String?   @db.Uuid
+  maxActiveTasks         Int       @default(5)
+  isAvailable            Boolean   @default(true)
+  locationConsentGranted Boolean   @default(false)
+  lastKnownLat           Float?
+  lastKnownLng           Float?
+  lastLocationUpdatedAt  DateTime?
+  completedTasksCount    Int       @default(0)
+  avgCompletionHours     Float     @default(0)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  user User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone GeographicZone? @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+
+  @@index([isAvailable, zoneId])
+}
+
+model WorkOrder {
+  id                String          @id @default(uuid()) @db.Uuid
+  workOrderNumber   String          @unique @db.VarChar(36)
+  complaintId       String          @db.Uuid
+  departmentId      String          @db.Uuid
+  assignedWorkerId  String          @db.Uuid
+  assignedById      String          @db.Uuid
+  status            WorkOrderStatus @default(ASSIGNED)
+  instructions      String?         @db.Text
+  difficultyNotes   String?         @db.Text
+  completionRemarks String?         @db.Text
+  estimatedHours    Float?
+  dueAt             DateTime?
+  acceptedAt        DateTime?
+  startedAt         DateTime?
+  pausedAt          DateTime?
+  completedAt       DateTime?
+  verifiedAt        DateTime?
+  verifiedById      String?         @db.Uuid
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  complaint      Complaint           @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  department     Department          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  assignedWorker User                @relation("WorkerAssignments", fields: [assignedWorkerId], references: [id], onDelete: Restrict)
+  assignedBy     User                @relation("WorkOrderAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  verifiedBy     User?               @relation("WorkOrderVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  activities     WorkOrderActivity[]
+  images         ComplaintImage[]
+
+  @@index([assignedWorkerId, status])
+  @@index([departmentId, status])
+  @@index([complaintId])
+  @@index([dueAt])
+}
+
+model WorkOrderActivity {
+  id               String           @id @default(uuid()) @db.Uuid
+  workOrderId      String           @db.Uuid
+  actorId          String           @db.Uuid
+  action           String           @db.VarChar(80)
+  previousStatus   WorkOrderStatus?
+  newStatus        WorkOrderStatus?
+  remarks          String?          @db.VarChar(1000)
+  evidenceImageIds Json?
+  createdAt        DateTime         @default(now())
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  actor     User      @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, createdAt(sort: Asc)])
+}
+
+model InfrastructureAsset {
+  id                String         @id @default(uuid()) @db.Uuid
+  assetCode         String         @unique @db.VarChar(40)
+  name              String         @db.VarChar(160)
+  category          AssetCategory
+  departmentId      String?        @db.Uuid
+  wardId            String?        @db.Uuid
+  zoneId            String?        @db.Uuid
+  address           String         @db.VarChar(300)
+  latitude          Float
+  longitude         Float
+  installationDate  DateTime?
+  condition         AssetCondition @default(GOOD)
+  qrToken           String         @unique @db.VarChar(64)
+  lastInspectedAt   DateTime?
+  nextMaintenanceAt DateTime?
+  specifications    Json?
+  isDemoData        Boolean        @default(false)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  department         Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  ward               Ward?               @relation(fields: [wardId], references: [id], onDelete: SetNull)
+  zone               GeographicZone?     @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  complaints         Complaint[]
+  inspections        AssetInspection[]
+  maintenanceRecords MaintenanceRecord[]
+
+  @@index([category, condition])
+  @@index([departmentId])
+  @@index([wardId])
+  @@index([latitude, longitude])
+}
+
+model AssetInspection {
+  id                String         @id @default(uuid()) @db.Uuid
+  assetId           String         @db.Uuid
+  inspectorId       String         @db.Uuid
+  condition         AssetCondition
+  findings          String         @db.Text
+  recommendedAction String?        @db.VarChar(500)
+  inspectedAt       DateTime       @default(now())
+  createdAt         DateTime       @default(now())
+
+  asset     InfrastructureAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  inspector User                @relation(fields: [inspectorId], references: [id], onDelete: Restrict)
+
+  @@index([assetId, inspectedAt(sort: Desc)])
+}
+
+model MaintenanceRecord {
+  id              String          @id @default(uuid()) @db.Uuid
+  assetId         String          @db.Uuid
+  complaintId     String?         @db.Uuid
+  performedById   String?         @db.Uuid
+  maintenanceType MaintenanceType @default(CORRECTIVE)
+  summary         String          @db.Text
+  costEstimate    Float?
+  performedAt     DateTime        @default(now())
+  nextScheduledAt DateTime?
+  createdAt       DateTime        @default(now())
+
+  asset       InfrastructureAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  complaint   Complaint?          @relation(fields: [complaintId], references: [id], onDelete: SetNull)
+  performedBy User?               @relation(fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([assetId, performedAt(sort: Desc)])
+  @@index([complaintId])
+}
+
+model SLAPolicy {
+  id                     String            @id @default(uuid()) @db.Uuid
+  name                   String            @db.VarChar(120)
+  categoryId             String?           @db.Uuid
+  departmentId           String?           @db.Uuid
+  priority               ComplaintPriority
+  responseTargetMinutes  Int
+  resolutionTargetMinutes Int
+  escalationThresholdPct Int               @default(80)
+  isActive               Boolean           @default(true)
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  category    ComplaintCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  department  Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  complaints  Complaint[]
+  escalations SLAEscalation[]
+
+  @@unique([categoryId, priority])
+  @@index([priority, isActive])
+}
+
+model SLAEscalation {
+  id              String   @id @default(uuid()) @db.Uuid
+  complaintId     String   @db.Uuid
+  slaPolicyId     String?  @db.Uuid
+  level           Int      @default(1)
+  reason          String   @db.VarChar(500)
+  notifiedUserIds Json
+  idempotencyKey  String   @unique @db.VarChar(160)
+  escalatedAt     DateTime @default(now())
+
+  complaint Complaint  @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  slaPolicy SLAPolicy? @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+
+  @@index([complaintId, escalatedAt(sort: Desc)])
+}
+
+model AIAnalysis {
+  id                  String         @id @default(uuid()) @db.Uuid
+  complaintId         String?        @db.Uuid
+  analysisType        AIAnalysisType
+  model               String         @db.VarChar(80)
+  promptVersion       String         @default("v1") @db.VarChar(30)
+  structuredResult    Json
+  confidence          Float?
+  humanReviewRequired Boolean        @default(false)
+  humanReviewed       Boolean        @default(false)
+  reviewStatus        AIReviewStatus @default(PENDING_REVIEW)
+  reviewedById        String?        @db.Uuid
+  reviewedAt          DateTime?
+  reviewNote          String?        @db.VarChar(500)
+  createdAt           DateTime       @default(now())
+
+  complaint  Complaint? @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  reviewedBy User?      @relation("AIReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([complaintId, analysisType, createdAt(sort: Desc)])
+  @@index([reviewStatus, humanReviewRequired])
+}
+
+model AIConversation {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  roleContext   UserRole
+  title         String   @db.VarChar(160)
+  messages      Json
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lastMessageAt(sort: Desc)])
+}
+
+model AIUsageLog {
+  id           String        @id @default(uuid()) @db.Uuid
+  userId       String?       @db.Uuid
+  feature      String        @db.VarChar(80)
+  model        String        @db.VarChar(80)
+  status       AIUsageStatus
+  inputTokens  Int?
+  outputTokens Int?
+  latencyMs    Int?
+  errorCode    String?       @db.VarChar(80)
+  createdAt    DateTime      @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([feature, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 model Notification {
@@ -223,12 +781,15 @@ model Notification {
 }
 
 model Feedback {
-  id          String   @id @default(uuid()) @db.Uuid
-  complaintId String   @unique @db.Uuid
-  citizenId   String   @db.Uuid
-  rating      Int
-  comment     String?  @db.VarChar(1000)
-  createdAt   DateTime @default(now())
+  id                    String   @id @default(uuid()) @db.Uuid
+  complaintId           String   @unique @db.Uuid
+  citizenId             String   @db.Uuid
+  rating                Int
+  comment               String?  @db.VarChar(1000)
+  satisfactionConfirmed Boolean  @default(true)
+  reopenRequested       Boolean  @default(false)
+  surveyResponses       Json?
+  createdAt             DateTime @default(now())
 
   complaint Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
   citizen   User      @relation(fields: [citizenId], references: [id], onDelete: Restrict)
@@ -237,9 +798,30 @@ model Feedback {
   @@index([rating])
 }
 
+model Session {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  familyId     String    @unique @db.Uuid
+  deviceInfo   String?   @db.VarChar(200)
+  userAgent    String?   @db.VarChar(300)
+  ipAddress    String?   @db.VarChar(64)
+  mfaVerified  Boolean   @default(false)
+  lastActiveAt DateTime  @default(now())
+  revokedAt    DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
 model RefreshToken {
   id                String    @id @default(uuid()) @db.Uuid
   userId            String    @db.Uuid
+  sessionId         String?   @db.Uuid
   tokenHash         String    @unique @db.VarChar(128)
   familyId          String    @db.Uuid
   replacedByTokenId String?   @db.Uuid
@@ -249,10 +831,12 @@ model RefreshToken {
   ipAddress         String?   @db.VarChar(64)
   createdAt         DateTime  @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
   @@index([userId, revokedAt])
   @@index([familyId])
+  @@index([sessionId])
   @@index([expiresAt])
 }
 
@@ -270,21 +854,44 @@ model PasswordResetToken {
 }
 
 model AuditLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  actorId    String?  @db.Uuid
-  action     String   @db.VarChar(100)
-  entityType String   @db.VarChar(60)
-  entityId   String?  @db.VarChar(100)
-  details    Json?
-  ipAddress  String?  @db.VarChar(64)
-  userAgent  String?  @db.VarChar(300)
-  createdAt  DateTime @default(now())
+  id            String   @id @default(uuid()) @db.Uuid
+  actorId       String?  @db.Uuid
+  action        String   @db.VarChar(100)
+  entityType    String   @db.VarChar(60)
+  entityId      String?  @db.VarChar(100)
+  correlationId String?  @db.VarChar(64)
+  details       Json?
+  ipAddress     String?  @db.VarChar(64)
+  userAgent     String?  @db.VarChar(300)
+  createdAt     DateTime @default(now())
 
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([action, createdAt(sort: Desc)])
   @@index([actorId, createdAt(sort: Desc)])
   @@index([entityType, entityId])
+  @@index([correlationId])
+}
+
+model SecurityEvent {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String?          @db.Uuid
+  eventType    String           @db.VarChar(80)
+  severity     SecuritySeverity @default(INFO)
+  ipAddress    String?          @db.VarChar(64)
+  userAgent    String?          @db.VarChar(300)
+  details      Json?
+  resolved     Boolean          @default(false)
+  resolvedById String?          @db.Uuid
+  resolvedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  user       User? @relation("SecuritySubject", fields: [userId], references: [id], onDelete: SetNull)
+  resolvedBy User? @relation("SecurityResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([eventType, createdAt(sort: Desc)])
+  @@index([severity, resolved, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 model SystemSetting {

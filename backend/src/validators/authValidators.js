@@ -20,11 +20,27 @@ export const registerSchema = z.object({
     .or(z.literal(''))
     .transform((v) => (v ? v : null)),
   password: strongPasswordSchema,
+  preferredLocale: z.enum(['en', 'hi']).optional().default('en'),
 });
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').max(255).transform((v) => v.toLowerCase()),
   password: z.string().min(1, 'Password is required').max(128),
+  totpCode: z.string().trim().max(16).optional(),
+});
+
+export const mfaVerifyLoginSchema = z.object({
+  mfaChallengeToken: z.string().min(10, 'MFA challenge token is required'),
+  code: z.string().trim().min(6, 'Verification code must be at least 6 characters').max(24),
+});
+
+export const mfaVerifyCodeSchema = z.object({
+  code: z.string().trim().min(6, 'Enter the 6-digit authenticator code').max(16),
+});
+
+export const mfaDisableSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required').max(128),
+  code: z.string().trim().min(6, 'Enter the 6-digit authenticator code or backup code').max(24),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -50,4 +66,5 @@ export const updateProfileSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => (v ? v : null)),
+  preferredLocale: z.enum(['en', 'hi']).optional(),
 });

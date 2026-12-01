@@ -1,8 +1,8 @@
 {
   "name": "infrawatch",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "InfraWatch — Smart Infrastructure Monitoring System (Report. Monitor. Resolve.)",
+  "description": "InfraWatch AI — Smarter Infrastructure. Safer Cities.",
   "workspaces": [
     "backend",
     "frontend"
@@ -15,6 +15,8 @@
     "db:migrate": "npm --workspace=backend run db:migrate",
     "db:migrate:deploy": "npm --workspace=backend run db:migrate:deploy",
     "db:seed": "npm --workspace=backend run db:seed",
+    "db:seed:demo": "npm --workspace=backend run db:seed:demo",
+    "lint": "npm --workspace=backend run lint && npm --workspace=frontend run lint",
     "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
     "test:backend": "npm --workspace=backend run test",
     "test:frontend": "npm --workspace=frontend run test"

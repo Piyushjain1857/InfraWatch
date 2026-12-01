@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, ensureCsrfToken, setCsrfToken } from '../services/api.js';
+import { clearAllOfflineDrafts } from '../utils/offlineDrafts.js';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -31,12 +34,30 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (credentials) => {
     await ensureCsrfToken();
     const res = await api.post('/auth/login', credentials);
-    const loggedInUser = res.data?.data?.user;
-    if (res.data?.data?.csrfToken) {
-      setCsrfToken(res.data.data.csrfToken);
+    const data = res.data?.data || {};
+    if (data.mfaRequired) {
+      return {
+        mfaRequired: true,
+        mfaChallengeToken: data.mfaChallengeToken,
+      };
+    }
+    const loggedInUser = data.user;
+    if (data.csrfToken) {
+      setCsrfToken(data.csrfToken);
     }
     setUser(loggedInUser);
     return loggedInUser;
+  }, []);
+
+  const verifyMfaLogin = useCallback(async ({ mfaChallengeToken, code }) => {
+    await ensureCsrfToken();
+    const res = await api.post('/auth/mfa/verify-login', { mfaChallengeToken, code });
+    const data = res.data?.data || {};
+    if (data.csrfToken) {
+      setCsrfToken(data.csrfToken);
+    }
+    setUser(data.user);
+    return data.user;
   }, []);
 
   const register = useCallback(async (payload) => {
@@ -55,8 +76,13 @@ export function AuthProvider({ children }) {
       await api.post('/auth/logout');
     } finally {
       setUser(null);
+      queryClient.clear();
+      await clearAllOfflineDrafts();
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHE' });
+      }
     }
-  }, []);
+  }, [queryClient]);
 
   const refreshUser = useCallback(async () => {
     const res = await api.get('/auth/me');
@@ -65,14 +91,19 @@ export function AuthProvider({ children }) {
     return current;
   }, []);
 
+  const role = user?.role;
   const value = {
     user,
     loading,
     isAuthenticated: Boolean(user),
-    isCitizen: user?.role === 'CITIZEN',
-    isAdmin: user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN',
-    isSuperAdmin: user?.role === 'SUPER_ADMIN',
+    isCitizen: role === 'CITIZEN',
+    isFieldWorker: role === 'FIELD_WORKER',
+    isDepartmentManager: role === 'DEPARTMENT_MANAGER',
+    isAuditor: role === 'AUDITOR',
+    isAdmin: ['ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER'].includes(role),
+    isSuperAdmin: role === 'SUPER_ADMIN',
     login,
+    verifyMfaLogin,
     register,
     logout,
     refreshUser,

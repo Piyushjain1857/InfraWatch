@@ -3,11 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var storedScheme = localStorage.getItem('iw_color_scheme');
+        if (storedScheme === 'light' || storedScheme === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = storedScheme;
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#1e3a5f" />
     <meta
       name="description"
-      content="InfraWatch — Report. Monitor. Resolve. Civic infrastructure reporting and management platform."
+      content="InfraWatch AI — Smarter Infrastructure. Safer Cities. Enterprise civic infrastructure intelligence, AI damage diagnostics, and geospatial operations."
     />
-    <title>InfraWatch — Report. Monitor. Resolve.</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>InfraWatch AI — Smarter Infrastructure. Safer Cities.</title>
   </head>
   <body>
     <div id="root"></div>

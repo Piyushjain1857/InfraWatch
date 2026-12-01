@@ -1,9 +1,17 @@
 import { prisma } from '../utils/prisma.js';
 import { notFound } from '../utils/errors.js';
 import { sendSuccess } from '../utils/response.js';
+import { generalizeCoordinates, getGeographicHotspots } from '../services/geoService.js';
+import { getCachedJson, setCachedJson } from '../services/redisService.js';
+import { getFeatureFlags } from '../services/featureFlagService.js';
 
 export async function getPublicStats(_req, res, next) {
   try {
+    const cached = await getCachedJson('public:stats');
+    if (cached) {
+      return sendSuccess(res, 200, 'Public statistics retrieved', cached);
+    }
+
     const [
       totalComplaints,
       pendingComplaints,
@@ -15,20 +23,22 @@ export async function getPublicStats(_req, res, next) {
       categories,
       publicSettingsRows,
       activeDepartmentsCount,
+      wards,
+      featureFlags,
     ] = await Promise.all([
-      prisma.complaint.count(),
-      prisma.complaint.count({ where: { status: 'PENDING' } }),
-      prisma.complaint.count({ where: { status: 'IN_PROGRESS' } }),
-      prisma.complaint.count({ where: { status: 'RESOLVED' } }),
-      prisma.complaint.count({ where: { priority: 'CRITICAL', status: { not: 'RESOLVED' } } }),
+      prisma.complaint.count({ where: { deletedAt: null } }),
+      prisma.complaint.count({ where: { deletedAt: null, status: 'PENDING' } }),
+      prisma.complaint.count({ where: { deletedAt: null, status: 'IN_PROGRESS' } }),
+      prisma.complaint.count({ where: { deletedAt: null, status: 'RESOLVED' } }),
+      prisma.complaint.count({ where: { deletedAt: null, priority: 'CRITICAL', status: { not: 'RESOLVED' } } }),
       prisma.complaint.findMany({
-        where: { status: 'RESOLVED', resolvedAt: { not: null } },
+        where: { deletedAt: null, status: 'RESOLVED', resolvedAt: { not: null } },
         select: { createdAt: true, resolvedAt: true },
         take: 1000,
         orderBy: { resolvedAt: 'desc' },
       }),
       prisma.complaint.findMany({
-        where: { status: 'RESOLVED' },
+        where: { deletedAt: null, status: 'RESOLVED' },
         orderBy: [{ resolvedAt: 'desc' }, { updatedAt: 'desc' }],
         take: 6,
         select: {
@@ -38,6 +48,7 @@ export async function getPublicStats(_req, res, next) {
           city: true,
           state: true,
           status: true,
+          lifecycleStatus: true,
           priority: true,
           createdAt: true,
           resolvedAt: true,
@@ -64,6 +75,16 @@ export async function getPublicStats(_req, res, next) {
         select: { key: true, value: true },
       }),
       prisma.department.count({ where: { isActive: true } }),
+      prisma.ward.findMany({
+        where: { isActive: true },
+        select: {
+          id: true,
+          name: true,
+          code: true,
+          _count: { select: { complaints: true } },
+        },
+      }),
+      getFeatureFlags(),
     ]);
 
     let avgResolutionHours = 0;
@@ -83,7 +104,7 @@ export async function getPublicStats(_req, res, next) {
       settings[row.key] = row.value;
     }
 
-    return sendSuccess(res, 200, 'Public statistics retrieved', {
+    const payload = {
       stats: {
         totalComplaints,
         pendingComplaints,
@@ -105,7 +126,83 @@ export async function getPublicStats(_req, res, next) {
         complaintCount: c._count.complaints,
       })),
       recentResolved,
+      wards: wards.map((w) => ({ id: w.id, name: w.name, code: w.code, complaintCount: w._count.complaints })),
       settings,
+      featureFlags,
+    };
+
+    await setCachedJson('public:stats', payload, 30);
+    return sendSuccess(res, 200, 'Public statistics retrieved', payload);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getPublicTransparencyPortal(_req, res, next) {
+  try {
+    const [hotspots, wards, departmentStats, categoryStats] = await Promise.all([
+      getGeographicHotspots({ precision: 3, limit: 25, publicSafe: true }),
+      prisma.ward.findMany({
+        where: { isActive: true },
+        include: {
+          complaints: {
+            where: { deletedAt: null },
+            select: { status: true },
+          },
+        },
+      }),
+      prisma.department.findMany({
+        where: { isActive: true },
+        include: {
+          complaints: {
+            where: { deletedAt: null },
+            select: { status: true, slaBreachedAt: true },
+          },
+        },
+      }),
+      prisma.complaintCategory.findMany({
+        where: { isActive: true },
+        include: {
+          complaints: {
+            where: { deletedAt: null },
+            select: { status: true },
+          },
+        },
+      }),
+    ]);
+
+    return sendSuccess(res, 200, 'Public transparency insights retrieved', {
+      hotspots,
+      wardPerformance: wards.map((w) => {
+        const total = w.complaints.length;
+        const resolved = w.complaints.filter((c) => c.status === 'RESOLVED').length;
+        return {
+          id: w.id,
+          name: w.name,
+          code: w.code,
+          total,
+          resolved,
+          resolutionRate: total > 0 ? Number(((resolved / total) * 100).toFixed(1)) : 0,
+        };
+      }),
+      departmentPerformance: departmentStats.map((d) => {
+        const total = d.complaints.length;
+        const resolved = d.complaints.filter((c) => c.status === 'RESOLVED').length;
+        const breached = d.complaints.filter((c) => Boolean(c.slaBreachedAt)).length;
+        return {
+          id: d.id,
+          name: d.name,
+          total,
+          resolved,
+          slaComplianceRate: total > 0 ? Number((((total - breached) / total) * 100).toFixed(1)) : 100,
+        };
+      }),
+      categoryDistribution: categoryStats.map((c) => ({
+        id: c.id,
+        name: c.name,
+        total: c.complaints.length,
+        resolved: c.complaints.filter((item) => item.status === 'RESOLVED').length,
+      })),
     });
   } catch (err) {
     return next(err);
@@ -126,7 +223,9 @@ export async function trackComplaintPublic(req, res, next) {
         trackingId: true,
         title: true,
         status: true,
+        lifecycleStatus: true,
         priority: true,
+        supportCount: true,
         city: true,
         state: true,
         locality: true,
@@ -135,12 +234,15 @@ export async function trackComplaintPublic(req, res, next) {
         resolvedAt: true,
         category: { select: { id: true, name: true, iconName: true } },
         department: { select: { id: true, name: true } },
+        ward: { select: { id: true, name: true, code: true } },
         statusHistory: {
           orderBy: { createdAt: 'asc' },
           select: {
             id: true,
             fromStatus: true,
             toStatus: true,
+            fromLifecycleStatus: true,
+            toLifecycleStatus: true,
             note: true,
             createdAt: true,
           },
@@ -162,7 +264,11 @@ export async function trackComplaintPublic(req, res, next) {
       throw notFound(`No complaint found with tracking ID "${trackingId}"`);
     }
 
-    return sendSuccess(res, 200, 'Complaint status retrieved', { complaint });
+    return sendSuccess(res, 200, 'Complaint status retrieved', {
+      complaint,
+      privacyNotice:
+        'Public tracking excludes citizen personal details, exact house addresses, and unredacted evidence photographs. Sign in to view full authorized records.',
+    });
   } catch (err) {
     return next(err);
   }
@@ -175,29 +281,74 @@ export async function getPublicMapMarkers(req, res, next) {
       : undefined;
     const categoryId = req.query.categoryId || undefined;
 
-    const markers = await prisma.complaint.findMany({
-      where: {
-        ...(status ? { status } : {}),
-        ...(categoryId ? { categoryId } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 300,
+    const [markers, hotspots] = await Promise.all([
+      prisma.complaint.findMany({
+        where: {
+          deletedAt: null,
+          ...(status ? { status } : {}),
+          ...(categoryId ? { categoryId } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 300,
+        select: {
+          id: true,
+          trackingId: true,
+          title: true,
+          status: true,
+          lifecycleStatus: true,
+          priority: true,
+          supportCount: true,
+          city: true,
+          locality: true,
+          latitude: true,
+          longitude: true,
+          createdAt: true,
+          category: { select: { id: true, name: true } },
+        },
+      }),
+      getGeographicHotspots({ precision: 3, limit: 30, publicSafe: true }),
+    ]);
+
+    return sendSuccess(res, 200, 'Public infrastructure map markers retrieved', {
+      markers: markers.map((m) => {
+        const approx = generalizeCoordinates(m.latitude, m.longitude);
+        return {
+          ...m,
+          latitude: approx.latitude,
+          longitude: approx.longitude,
+          locationGeneralized: true,
+        };
+      }),
+      hotspots,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getPublicAssetByQrToken(req, res, next) {
+  try {
+    const { qrToken } = req.params;
+    const asset = await prisma.infrastructureAsset.findUnique({
+      where: { qrToken },
       select: {
         id: true,
-        trackingId: true,
-        title: true,
-        status: true,
-        priority: true,
-        city: true,
-        locality: true,
+        assetCode: true,
+        name: true,
+        category: true,
+        condition: true,
+        address: true,
         latitude: true,
         longitude: true,
-        createdAt: true,
-        category: { select: { id: true, name: true } },
+        department: { select: { id: true, name: true } },
+        ward: { select: { id: true, name: true, code: true } },
+        _count: { select: { complaints: true } },
       },
     });
-
-    return sendSuccess(res, 200, 'Public infrastructure map markers retrieved', { markers });
+    if (!asset) {
+      throw notFound('Infrastructure asset QR code not recognized');
+    }
+    return sendSuccess(res, 200, 'Asset public details retrieved', { asset });
   } catch (err) {
     return next(err);
   }

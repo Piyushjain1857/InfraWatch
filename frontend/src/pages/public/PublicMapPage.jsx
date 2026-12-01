@@ -7,9 +7,11 @@ import { ErrorBanner, LoadingSkeleton } from '../../components/FeedbackStates.js
 export function PublicMapPage() {
   const navigate = useNavigate();
   const [markers, setMarkers] = useState([]);
+  const [hotspots, setHotspots] = useState([]);
   const [categories, setCategories] = useState([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [showHeatmap, setShowHeatmap] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -27,6 +29,7 @@ export function PublicMapPage() {
         api.get('/categories'),
       ]);
       setMarkers(mapRes.data?.data?.markers || []);
+      setHotspots(mapRes.data?.data?.hotspots || []);
       setCategories(catRes.data?.data?.categories || []);
     } catch (err) {
       setError(getApiErrorMessage(err, 'Failed to load public infrastructure map.'));
@@ -44,7 +47,7 @@ export function PublicMapPage() {
       <div style={{ marginBottom: '1.25rem' }}>
         <h1>Public Infrastructure Issue Map</h1>
         <p className="iw-muted">
-          Explore reported municipal issues across neighborhoods. Citizen identities and private street details are excluded.
+          Privacy-safe public view: marker coordinates are generalized (~110m grid) and personal citizen details are excluded.
         </p>
       </div>
 
@@ -77,6 +80,16 @@ export function PublicMapPage() {
             ))}
           </select>
         </div>
+        <div className="iw-field" style={{ justifyContent: 'flex-end' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', minHeight: '44px', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={showHeatmap}
+              onChange={(e) => setShowHeatmap(e.target.checked)}
+            />
+            <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>Overlay Hotspot Heatmap</span>
+          </label>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={loadData} />}
@@ -88,12 +101,14 @@ export function PublicMapPage() {
           <LeafletMap
             mode="cluster"
             markers={markers}
+            hotspots={hotspots}
+            showHeatmap={showHeatmap}
             heightClass="iw-map-box iw-map-box--tall"
             onSelectComplaint={(item) => navigate(`/track?id=${encodeURIComponent(item.trackingId)}`)}
             ariaLabel="Public infrastructure issue map"
           />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', paddingTop: '0.75rem', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
-            <span><strong>Showing:</strong> {markers.length} markers</span>
+            <span><strong>Showing:</strong> {markers.length} generalized markers</span>
             <span>Amber = Pending</span>
             <span>Blue = In Progress</span>
             <span>Green = Resolved</span>

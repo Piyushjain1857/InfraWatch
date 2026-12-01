@@ -1,10 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CheckCircle2, Copy, Crosshair, ImagePlus, Trash2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Copy,
+  Crosshair,
+  ImagePlus,
+  Mic,
+  Save,
+  Search,
+  ThumbsUp,
+  Trash2,
+} from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { LeafletMap } from '../../components/LeafletMap.jsx';
 import { ErrorBanner } from '../../components/FeedbackStates.jsx';
+import { StatusBadge } from '../../components/StatusBadge.jsx';
+import { saveOfflineDraft } from '../../utils/offlineDrafts.js';
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
@@ -12,11 +26,21 @@ const MAX_FILES = 5;
 
 export function ReportComplaintPage() {
   const { addToast } = useToast();
+  const [searchParams] = useSearchParams();
   const [categories, setCategories] = useState([]);
   const [submittedComplaint, setSubmittedComplaint] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [locating, setLocating] = useState(false);
+
+  // AI & Duplicate detection state
+  const [analyzingAi, setAnalyzingAi] = useState(false);
+  const [aiResult, setAiResult] = useState(null);
+  const [aiAnalysisId, setAiAnalysisId] = useState('');
+  const [checkingDupes, setCheckingDupes] = useState(false);
+  const [duplicateCandidates, setDuplicateCandidates] = useState([]);
+  const [duplicatesChecked, setDuplicatesChecked] = useState(false);
+  const [listeningVoice, setListeningVoice] = useState(false);
 
   const [form, setForm] = useState({
     title: '',
@@ -25,16 +49,20 @@ export function ReportComplaintPage() {
     state: '',
     city: '',
     locality: '',
-    address: '',
+    address: searchParams.get('address') || '',
     landmark: '',
     postalCode: '',
-    latitude: '28.613900',
-    longitude: '77.209000',
+    assetId: searchParams.get('assetId') || '',
+    latitude: searchParams.get('lat') || '28.613900',
+    longitude: searchParams.get('lng') || '77.209000',
   });
 
-  const [photos, setPhotos] = useState([]); // { id, file, previewUrl }
+  const [photos, setPhotos] = useState([]);
   const photosRef = useRef([]);
-  photosRef.current = photos;
+
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
 
   useEffect(() => {
     api
@@ -69,11 +97,11 @@ export function ReportComplaintPage() {
           longitude: pos.coords.longitude.toFixed(6),
         }));
         setLocating(false);
-        addToast('Current coordinates captured. You may fine-tune the marker on the map.', { variant: 'success' });
+        addToast('Current coordinates captured.', { variant: 'success' });
       },
       (geoErr) => {
         setLocating(false);
-        addToast(geoErr.message || 'Location permission was denied. Please select coordinates on the map.', {
+        addToast(geoErr.message || 'Location permission was denied. Please adjust pin on the map.', {
           variant: 'warning',
         });
       },
@@ -109,12 +137,6 @@ export function ReportComplaintPage() {
       });
     }
 
-    if (selected.length > remainingSlots) {
-      addToast(`Only ${remainingSlots} more photograph(s) could be added (max ${MAX_FILES}).`, {
-        variant: 'warning',
-      });
-    }
-
     if (accepted.length > 0) {
       setPhotos((prev) => [...prev, ...accepted]);
     }
@@ -128,6 +150,114 @@ export function ReportComplaintPage() {
     });
   };
 
+  const handleAnalyzeWithAi = async () => {
+    if (photos.length === 0) {
+      addToast('Select at least one photograph first for Gemini AI damage analysis.', { variant: 'warning' });
+      return;
+    }
+    setAnalyzingAi(true);
+    try {
+      const fd = new FormData();
+      fd.append('image', photos[0].file);
+      const selectedCat = categories.find((c) => c.id === form.categoryId);
+      if (selectedCat) fd.append('categoryHint', selectedCat.name);
+      if (form.description) fd.append('notes', form.description);
+
+      const res = await api.post('/ai/analyze-damage', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const payload = res.data?.data || {};
+      const analysis = payload.analysis;
+      setAiResult(analysis);
+      setAiAnalysisId(payload.analysisId || '');
+
+      // Pre-fill editable fields without locking user changes
+      setForm((prev) => ({
+        ...prev,
+        title: prev.title || analysis?.suggestedTitle || prev.title,
+        description: prev.description || analysis?.description || prev.description,
+        categoryId: payload.matchedCategoryId || prev.categoryId,
+      }));
+      addToast('AI damage assessment ready. Review and edit fields as needed.', { variant: 'success' });
+    } catch (err) {
+      addToast(getApiErrorMessage(err, 'AI image analysis is temporarily unavailable.'), { variant: 'warning' });
+    } finally {
+      setAnalyzingAi(false);
+    }
+  };
+
+  const handleVoiceEntry = () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      addToast('Voice-to-text is not supported in this browser.', { variant: 'warning' });
+      return;
+    }
+    const recognition = new SpeechRec();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    setListeningVoice(true);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setForm((prev) => ({
+          ...prev,
+          description: prev.description ? `${prev.description} ${transcript}` : transcript,
+        }));
+      }
+    };
+    recognition.onerror = () => setListeningVoice(false);
+    recognition.onend = () => setListeningVoice(false);
+    recognition.start();
+  };
+
+  const handleCheckDuplicates = async () => {
+    setCheckingDupes(true);
+    try {
+      const res = await api.post('/complaints/check-duplicates', {
+        latitude: Number(form.latitude),
+        longitude: Number(form.longitude),
+        categoryId: form.categoryId || undefined,
+        title: form.title,
+        description: form.description,
+      });
+      const candidates = res.data?.data?.candidates || [];
+      setDuplicateCandidates(candidates);
+      setDuplicatesChecked(true);
+      if (candidates.length === 0) {
+        addToast('No similar nearby complaints found within threshold.', { variant: 'info' });
+      }
+    } catch (err) {
+      addToast(getApiErrorMessage(err, 'Unable to check nearby duplicates right now.'), { variant: 'warning' });
+    } finally {
+      setCheckingDupes(false);
+    }
+  };
+
+  const handleSupportExisting = async (targetId, trackingId) => {
+    try {
+      const fd = new FormData();
+      fd.append('comment', 'Confirmed same infrastructure issue from nearby resident.');
+      photos.slice(0, 2).forEach((p) => fd.append('images', p.file));
+      await api.post(`/complaints/${targetId}/support`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      addToast(`Endorsed existing report ${trackingId}. Priority score updated!`, { variant: 'success' });
+      setDuplicateCandidates((prev) => prev.map((c) => (c.id === targetId ? { ...c, supported: true, supportCount: c.supportCount + 1 } : c)));
+    } catch (err) {
+      addToast(getApiErrorMessage(err, 'Could not endorse this complaint.'), { variant: 'error' });
+    }
+  };
+
+  const handleSaveOfflineDraft = async () => {
+    try {
+      await saveOfflineDraft({ form, photos });
+      window.dispatchEvent(new CustomEvent('iw:drafts-updated'));
+      addToast('Draft saved securely to local IndexedDB for offline sync.', { variant: 'success' });
+    } catch {
+      addToast('Could not save offline draft in this browser.', { variant: 'error' });
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -139,12 +269,20 @@ export function ReportComplaintPage() {
       return;
     }
 
+    if (!navigator.onLine) {
+      await handleSaveOfflineDraft();
+      return;
+    }
+
     const payload = new FormData();
     Object.entries(form).forEach(([k, v]) => {
       if (v !== '' && v !== null && v !== undefined) {
         payload.append(k, String(v).trim());
       }
     });
+    if (aiAnalysisId) {
+      payload.append('aiAnalysisId', aiAnalysisId);
+    }
     photos.forEach((p) => {
       payload.append('images', p.file);
     });
@@ -174,7 +312,7 @@ export function ReportComplaintPage() {
           <h1 style={{ fontSize: '1.5rem' }}>Complaint Registered</h1>
         </div>
         <p className="iw-muted" style={{ marginBottom: '1.25rem' }}>
-          Your infrastructure complaint has been logged in PostgreSQL and routed for administrative review. Save your tracking ID below for status lookup.
+          Your report has been logged with Smart Priority Score <strong>{submittedComplaint.priorityScore}/100</strong> and routed for administrative verification.
         </p>
 
         <div
@@ -221,6 +359,10 @@ export function ReportComplaintPage() {
             className="iw-btn iw-btn--secondary"
             onClick={() => {
               setSubmittedComplaint(null);
+              setAiResult(null);
+              setAiAnalysisId('');
+              setDuplicateCandidates([]);
+              setDuplicatesChecked(false);
               setForm((prev) => ({
                 ...prev,
                 title: '',
@@ -240,11 +382,11 @@ export function ReportComplaintPage() {
   }
 
   return (
-    <div style={{ maxWidth: '920px', marginInline: 'auto' }}>
+    <div style={{ maxWidth: '940px', marginInline: 'auto' }}>
       <div style={{ marginBottom: '1.25rem' }}>
         <h1>Report an Infrastructure Issue</h1>
         <p className="iw-muted">
-          Provide accurate details, map coordinates, and supporting photographs to accelerate municipal resolution.
+          Upload photos for Gemini AI assistance, verify location pins, and check nearby duplicates before submitting.
         </p>
       </div>
 
@@ -255,17 +397,105 @@ export function ReportComplaintPage() {
       )}
 
       <form className="iw-form" onSubmit={handleSubmit}>
-        {/* Section 1: Issue Information */}
+        {/* Section 1: Photos + Gemini AI Analysis */}
+        <section className="iw-card" aria-labelledby="sec-photos">
+          <div className="iw-card-header">
+            <h2 id="sec-photos" style={{ fontSize: '1.125rem' }}>
+              1. Photographic Evidence & AI Damage Diagnostics
+            </h2>
+            <button
+              type="button"
+              className="iw-btn iw-btn--accent iw-btn--sm"
+              onClick={handleAnalyzeWithAi}
+              disabled={analyzingAi || photos.length === 0}
+            >
+              <Bot size={16} aria-hidden="true" />
+              <span>{analyzingAi ? 'Analyzing Photo...' : 'Analyze Photo with Gemini AI'}</span>
+            </button>
+          </div>
+
+          <p className="iw-hint" style={{ marginBottom: '0.875rem' }}>
+            Upload up to 5 JPEG, PNG, or WebP photos (max 5 MB each). EXIF/GPS metadata is stripped on the server.
+          </p>
+
+          <div style={{ marginBottom: '1rem' }}>
+            <label htmlFor="comp-photos" className="iw-btn iw-btn--secondary" style={{ cursor: 'pointer' }}>
+              <ImagePlus size={18} aria-hidden="true" />
+              <span>Select Photographs ({photos.length}/{MAX_FILES})</span>
+            </label>
+            <input
+              id="comp-photos"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="visually-hidden"
+              onChange={handleFileChange}
+              disabled={photos.length >= MAX_FILES}
+            />
+          </div>
+
+          {photos.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0.875rem', marginBottom: '1rem' }}>
+              {photos.map((photo) => (
+                <div key={photo.id} style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', overflow: 'hidden', background: 'var(--color-bg)' }}>
+                  <img src={photo.previewUrl} alt={`Preview of ${photo.file.name}`} style={{ width: '100%', height: '120px', objectFit: 'cover' }} />
+                  <div style={{ padding: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
+                    <span style={{ fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {photo.file.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="iw-btn iw-btn--ghost iw-btn--sm"
+                      aria-label={`Remove ${photo.file.name}`}
+                      onClick={() => removePhoto(photo.id)}
+                      style={{ color: 'var(--status-critical-fg)', minHeight: '28px', padding: '0.25rem' }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {aiResult && (
+            <div className="iw-alert iw-alert--info" style={{ flexDirection: 'column', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <strong>
+                  Gemini Assessment: {aiResult.category} &bull; Severity {aiResult.severity} (Confidence {Math.round((aiResult.confidence || 0) * 100)}%)
+                </strong>
+                <span className="iw-badge iw-badge--medium">Recommended Dept: {aiResult.suggestedDepartment}</span>
+              </div>
+              <p style={{ fontSize: '0.84rem' }}>
+                <strong>Risk:</strong> {aiResult.riskAssessment} &bull; <strong>Suggested Action:</strong> {aiResult.recommendedAction}
+              </p>
+              <p className="iw-muted" style={{ fontSize: '0.76rem' }}>
+                {aiResult.disclaimer} You can freely edit all fields below before submitting.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: Issue Information */}
         <section className="iw-card" aria-labelledby="sec-issue">
-          <h2 id="sec-issue" style={{ fontSize: '1.125rem', marginBottom: '1rem' }}>
-            1. Issue Information
-          </h2>
+          <div className="iw-card-header">
+            <h2 id="sec-issue" style={{ fontSize: '1.125rem' }}>2. Issue Information</h2>
+            <button
+              type="button"
+              className="iw-btn iw-btn--secondary iw-btn--sm"
+              onClick={handleVoiceEntry}
+              disabled={listeningVoice}
+            >
+              <Mic size={15} aria-hidden="true" />
+              <span>{listeningVoice ? 'Listening...' : 'Voice-to-Text Description'}</span>
+            </button>
+          </div>
           <div className="iw-form">
             <div className="iw-field">
               <label htmlFor="comp-title" className="iw-label">
                 Complaint Title <span className="iw-required-mark" aria-hidden="true">*</span>
               </label>
-              <span id="comp-title-hint" className="iw-hint">Concise summary (5–160 characters), e.g., "Deep pothole near Elm Street intersection"</span>
+              <span id="comp-title-hint" className="iw-hint">Concise summary (5–160 characters)</span>
               <input
                 id="comp-title"
                 name="title"
@@ -294,9 +524,7 @@ export function ReportComplaintPage() {
               >
                 <option value="">Select category...</option>
                 {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
                 ))}
               </select>
             </div>
@@ -306,7 +534,7 @@ export function ReportComplaintPage() {
                 Detailed Description <span className="iw-required-mark" aria-hidden="true">*</span>
               </label>
               <span id="comp-desc-hint" className="iw-hint">
-                Describe severity, safety hazards, and how long the issue has persisted (min 15 characters).
+                Describe severity, safety hazards, and duration (min 15 characters).
               </span>
               <textarea
                 id="comp-desc"
@@ -323,27 +551,84 @@ export function ReportComplaintPage() {
           </div>
         </section>
 
-        {/* Section 2: Location & Interactive Map */}
+        {/* Section 3: Location & Duplicate Check */}
         <section className="iw-card" aria-labelledby="sec-location">
           <div className="iw-card-header">
-            <h2 id="sec-location" style={{ fontSize: '1.125rem' }}>
-              2. Location & Map Pin
-            </h2>
-            <button
-              type="button"
-              className="iw-btn iw-btn--secondary iw-btn--sm"
-              onClick={handleUseCurrentLocation}
-              disabled={locating}
-            >
-              <Crosshair size={16} aria-hidden="true" />
-              <span>{locating ? 'Locating...' : 'Use Current Location'}</span>
-            </button>
+            <h2 id="sec-location" style={{ fontSize: '1.125rem' }}>3. Location Pin & Duplicate Check</h2>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="iw-btn iw-btn--secondary iw-btn--sm"
+                onClick={handleUseCurrentLocation}
+                disabled={locating}
+              >
+                <Crosshair size={15} aria-hidden="true" />
+                <span>{locating ? 'Locating...' : 'Use GPS Location'}</span>
+              </button>
+              <button
+                type="button"
+                className="iw-btn iw-btn--secondary iw-btn--sm"
+                onClick={handleCheckDuplicates}
+                disabled={checkingDupes}
+              >
+                <Search size={15} aria-hidden="true" />
+                <span>{checkingDupes ? 'Checking...' : 'Check Nearby Duplicates'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="iw-form">
-            <p className="iw-hint">
-              Click anywhere on the map or drag the blue pin to adjust exact coordinates.
-            </p>
+            {duplicatesChecked && duplicateCandidates.length > 0 && (
+              <div className="iw-alert iw-alert--warning" style={{ flexDirection: 'column', gap: '0.625rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <AlertTriangle size={18} aria-hidden="true" />
+                  <strong>Possible Nearby Duplicates Detected ({duplicateCandidates.length})</strong>
+                </div>
+                <p style={{ fontSize: '0.84rem' }}>
+                  You can endorse an existing report with your evidence instead of submitting a duplicate, or continue submitting a separate report below.
+                </p>
+                {duplicateCandidates.map((cand) => (
+                  <div
+                    key={cand.id}
+                    style={{
+                      width: '100%',
+                      padding: '0.75rem',
+                      background: 'var(--color-surface)',
+                      border: '1px solid var(--color-border-strong)',
+                      borderRadius: 'var(--radius-md)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div>
+                      <div className="iw-mono" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-primary)' }}>
+                        {cand.trackingId} &bull; {Math.round(cand.distanceMeters)}m away &bull; {Math.round(cand.similarityScore * 100)}% match
+                      </div>
+                      <div style={{ fontWeight: 600 }}>{cand.title}</div>
+                      <div className="iw-muted" style={{ fontSize: '0.78rem' }}>
+                        {cand.reasons?.join(' • ')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <StatusBadge status={cand.status} />
+                      <button
+                        type="button"
+                        className="iw-btn iw-btn--primary iw-btn--sm"
+                        disabled={cand.supported}
+                        onClick={() => handleSupportExisting(cand.id, cand.trackingId)}
+                      >
+                        <ThumbsUp size={14} aria-hidden="true" />
+                        <span>{cand.supported ? 'Supported' : `Support (${cand.supportCount})`}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <LeafletMap
               mode="picker"
               latitude={Number(form.latitude)}
@@ -356,207 +641,59 @@ export function ReportComplaintPage() {
 
             <div className="iw-field-grid">
               <div className="iw-field">
-                <label htmlFor="comp-lat" className="iw-label">
-                  Latitude <span className="iw-required-mark" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="comp-lat"
-                  name="latitude"
-                  type="number"
-                  step="any"
-                  min={-90}
-                  max={90}
-                  className="iw-input iw-mono"
-                  value={form.latitude}
-                  onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))}
-                  required
-                />
+                <label htmlFor="comp-lat" className="iw-label">Latitude <span className="iw-required-mark" aria-hidden="true">*</span></label>
+                <input id="comp-lat" name="latitude" type="number" step="any" min={-90} max={90} className="iw-input iw-mono" value={form.latitude} onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))} required />
               </div>
               <div className="iw-field">
-                <label htmlFor="comp-lng" className="iw-label">
-                  Longitude <span className="iw-required-mark" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="comp-lng"
-                  name="longitude"
-                  type="number"
-                  step="any"
-                  min={-180}
-                  max={180}
-                  className="iw-input iw-mono"
-                  value={form.longitude}
-                  onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))}
-                  required
-                />
+                <label htmlFor="comp-lng" className="iw-label">Longitude <span className="iw-required-mark" aria-hidden="true">*</span></label>
+                <input id="comp-lng" name="longitude" type="number" step="any" min={-180} max={180} className="iw-input iw-mono" value={form.longitude} onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))} required />
               </div>
             </div>
 
             <div className="iw-field-grid">
               <div className="iw-field">
-                <label htmlFor="comp-state" className="iw-label">
-                  State / Province <span className="iw-required-mark" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="comp-state"
-                  name="state"
-                  type="text"
-                  className="iw-input"
-                  autoComplete="address-level1"
-                  value={form.state}
-                  onChange={(e) => setForm((f) => ({ ...f, state: e.target.value }))}
-                  required
-                />
+                <label htmlFor="comp-state" className="iw-label">State / Province <span className="iw-required-mark" aria-hidden="true">*</span></label>
+                <input id="comp-state" name="state" type="text" className="iw-input" autoComplete="address-level1" value={form.state} onChange={(e) => setForm((f) => ({ ...f, state: e.target.value }))} required />
               </div>
               <div className="iw-field">
-                <label htmlFor="comp-city" className="iw-label">
-                  City <span className="iw-required-mark" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="comp-city"
-                  name="city"
-                  type="text"
-                  className="iw-input"
-                  autoComplete="address-level2"
-                  value={form.city}
-                  onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
-                  required
-                />
+                <label htmlFor="comp-city" className="iw-label">City <span className="iw-required-mark" aria-hidden="true">*</span></label>
+                <input id="comp-city" name="city" type="text" className="iw-input" autoComplete="address-level2" value={form.city} onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))} required />
               </div>
               <div className="iw-field">
-                <label htmlFor="comp-locality" className="iw-label">
-                  Locality / Ward <span className="iw-required-mark" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="comp-locality"
-                  name="locality"
-                  type="text"
-                  className="iw-input"
-                  value={form.locality}
-                  onChange={(e) => setForm((f) => ({ ...f, locality: e.target.value }))}
-                  required
-                />
+                <label htmlFor="comp-locality" className="iw-label">Locality / Ward <span className="iw-required-mark" aria-hidden="true">*</span></label>
+                <input id="comp-locality" name="locality" type="text" className="iw-input" value={form.locality} onChange={(e) => setForm((f) => ({ ...f, locality: e.target.value }))} required />
               </div>
             </div>
 
             <div className="iw-field">
-              <label htmlFor="comp-address" className="iw-label">
-                Complete Street Address <span className="iw-required-mark" aria-hidden="true">*</span>
-              </label>
-              <textarea
-                id="comp-address"
-                name="address"
-                className="iw-textarea"
-                style={{ minHeight: '76px' }}
-                autoComplete="street-address"
-                value={form.address}
-                onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
-                required
-              />
+              <label htmlFor="comp-address" className="iw-label">Complete Street Address <span className="iw-required-mark" aria-hidden="true">*</span></label>
+              <textarea id="comp-address" name="address" className="iw-textarea" style={{ minHeight: '72px' }} autoComplete="street-address" value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} required />
             </div>
 
             <div className="iw-field-grid">
               <div className="iw-field">
                 <label htmlFor="comp-landmark" className="iw-label">Nearby Landmark</label>
-                <input
-                  id="comp-landmark"
-                  name="landmark"
-                  type="text"
-                  className="iw-input"
-                  value={form.landmark}
-                  onChange={(e) => setForm((f) => ({ ...f, landmark: e.target.value }))}
-                />
+                <input id="comp-landmark" name="landmark" type="text" className="iw-input" value={form.landmark} onChange={(e) => setForm((f) => ({ ...f, landmark: e.target.value }))} />
               </div>
               <div className="iw-field">
                 <label htmlFor="comp-postal" className="iw-label">Postal Code</label>
-                <input
-                  id="comp-postal"
-                  name="postalCode"
-                  type="text"
-                  className="iw-input"
-                  autoComplete="postal-code"
-                  value={form.postalCode}
-                  onChange={(e) => setForm((f) => ({ ...f, postalCode: e.target.value }))}
-                />
+                <input id="comp-postal" name="postalCode" type="text" className="iw-input" autoComplete="postal-code" value={form.postalCode} onChange={(e) => setForm((f) => ({ ...f, postalCode: e.target.value }))} />
               </div>
             </div>
           </div>
         </section>
 
-        {/* Section 3: Photographs */}
-        <section className="iw-card" aria-labelledby="sec-photos">
-          <h2 id="sec-photos" style={{ fontSize: '1.125rem', marginBottom: '0.5rem' }}>
-            3. Photographic Evidence (Optional)
-          </h2>
-          <p className="iw-hint" style={{ marginBottom: '1rem' }}>
-            Upload up to 5 photographs (JPEG, PNG, or WebP, max 5 MB each). Metadata is automatically stripped on upload.
-          </p>
-
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="comp-photos" className="iw-btn iw-btn--secondary" style={{ cursor: 'pointer' }}>
-              <ImagePlus size={18} aria-hidden="true" />
-              <span>Select Photographs ({photos.length}/{MAX_FILES})</span>
-            </label>
-            <input
-              id="comp-photos"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              className="visually-hidden"
-              onChange={handleFileChange}
-              disabled={photos.length >= MAX_FILES}
-            />
-          </div>
-
-          {photos.length > 0 && (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-                gap: '0.875rem',
-              }}
-            >
-              {photos.map((photo) => (
-                <div
-                  key={photo.id}
-                  style={{
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 'var(--radius-md)',
-                    overflow: 'hidden',
-                    background: 'var(--color-bg)',
-                  }}
-                >
-                  <img
-                    src={photo.previewUrl}
-                    alt={`Preview of ${photo.file.name}`}
-                    style={{ width: '100%', height: '120px', objectFit: 'cover' }}
-                  />
-                  <div style={{ padding: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem' }}>
-                    <span style={{ fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {photo.file.name}
-                    </span>
-                    <button
-                      type="button"
-                      className="iw-btn iw-btn--ghost iw-btn--sm"
-                      aria-label={`Remove ${photo.file.name}`}
-                      onClick={() => removePhoto(photo.id)}
-                      style={{ color: 'var(--status-critical-fg)', minHeight: '28px', padding: '0.25rem' }}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-          <Link to="/citizen" className="iw-btn iw-btn--secondary">
-            Cancel
-          </Link>
-          <button type="submit" className="iw-btn iw-btn--primary" disabled={submitting}>
-            {submitting ? 'Submitting Complaint...' : 'Submit Infrastructure Complaint'}
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.75rem' }}>
+          <button type="button" className="iw-btn iw-btn--secondary" onClick={handleSaveOfflineDraft}>
+            <Save size={16} aria-hidden="true" />
+            <span>Save Offline Draft</span>
           </button>
+          <div style={{ display: 'flex', gap: '0.75rem' }}>
+            <Link to="/citizen" className="iw-btn iw-btn--secondary">Cancel</Link>
+            <button type="submit" className="iw-btn iw-btn--primary" disabled={submitting}>
+              {submitting ? 'Submitting Complaint...' : 'Submit Infrastructure Complaint'}
+            </button>
+          </div>
         </div>
       </form>
     </div>
